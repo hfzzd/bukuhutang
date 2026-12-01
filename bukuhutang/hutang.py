@@ -1,0 +1,154 @@
+"""Lapisan data BukuHutang: simpan dan muat catatan hutang-piutang (JSON).
+
+Satu catatan adalah dict:
+    {
+        "tanggal": "YYYY-MM-DD",
+        "nama": "nama orang (huruf kecil, tanpa spasi berlebih)",
+        "jenis": "hutang" | "piutang",
+        "jumlah": int (rupiah, > 0),
+        "keterangan": str (boleh kosong),
+        "dibayar": int (rupiah yang sudah dibayar, mulai 0),
+        "lunas": bool,
+    }
+
+Arti jenis:
+- "piutang": orang itu berhutang ke saya (saya yang menagih). Ini yang paling
+  sering terjadi di warung: pelanggan belanja dulu, bayar belakangan.
+- "hutang": saya berhutang ke orang itu (saya yang harus bayar).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import date
+
+JENIS_VALID = ("hutang", "piutang")
+
+ENV_DATA = "BUKUHUTANG_DATA"
+
+
+def jalur_data() -> str:
+    """Berkas data: env BUKUHUTANG_DATA, atau ~/.config/bukuhutang/data.json."""
+    env = os.environ.get(ENV_DATA)
+    if env:
+        return env
+    return os.path.join(
+        os.path.expanduser("~"), ".config", "bukuhutang", "data.json"
+    )
+
+
+def muat_catatan(jalur: str | None = None) -> list:
+    """Muat semua catatan; berkas belum ada atau rusak -> daftar kosong."""
+    jalur = jalur or jalur_data()
+    try:
+        with open(jalur, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [c for c in data if isinstance(c, dict)]
+
+
+def simpan_catatan(catatan: list, jalur: str | None = None) -> None:
+    """Simpan semua catatan (buat direktori induk bila perlu)."""
+    jalur = jalur or jalur_data()
+    induk = os.path.dirname(jalur)
+    if induk:
+        os.makedirs(induk, exist_ok=True)
+    with open(jalur, "w", encoding="utf-8") as f:
+        json.dump(catatan, f, ensure_ascii=False, indent=2)
+
+
+def normalisasi_nama(nama: str) -> str:
+    """Rapikan nama: buang spasi berlebih, huruf kecil (untuk pencocokan)."""
+    return " ".join(nama.strip().lower().split())
+
+
+def validasi_tanggal(teks: str) -> str | None:
+    """Kembalikan tanggal apa adanya bila format YYYY-MM-DD valid, else None."""
+    try:
+        tahun, bulan, hari = (int(b) for b in teks.split("-"))
+        date(tahun, bulan, hari)
+    except (ValueError, AttributeError):
+        return None
+    if len(teks) != 10 or teks[4] != "-" or teks[7] != "-":
+        return None
+    return teks
+
+
+def tambah_catatan(
+    nama: str,
+    jumlah: int,
+    jenis: str = "piutang",
+    tanggal: str | None = None,
+    keterangan: str = "",
+    jalur: str | None = None,
+) -> dict:
+    """Tambah satu catatan baru. Raise ValueError bila masukan tidak valid."""
+    nama = normalisasi_nama(nama)
+    if not nama:
+        raise ValueError("Nama tidak boleh kosong.")
+    if jenis not in JENIS_VALID:
+        raise ValueError("Jenis harus 'hutang' atau 'piutang'.")
+    if not isinstance(jumlah, int) or isinstance(jumlah, bool) or jumlah <= 0:
+        raise ValueError("Jumlah harus bilangan bulat lebih dari 0.")
+    tanggal = tanggal or date.today().isoformat()
+    if validasi_tanggal(tanggal) is None:
+        raise ValueError("Tanggal harus format YYYY-MM-DD yang valid.")
+    catatan = {
+        "tanggal": tanggal,
+        "nama": nama,
+        "jenis": jenis,
+        "jumlah": jumlah,
+        "keterangan": keterangan.strip(),
+        "dibayar": 0,
+        "lunas": False,
+    }
+    semua = muat_catatan(jalur)
+    semua.append(catatan)
+    simpan_catatan(semua, jalur)
+    return catatan
+
+
+def daftar_catatan(
+    nama: str | None = None,
+    jenis: str | None = None,
+    hanya_belum_lunas: bool = False,
+    jalur: str | None = None,
+) -> list:
+    """Daftar catatan, terurut tanggal lalu nama; filter nama (cocok sebagian,
+    tanpa peduli huruf besar/kecil), jenis, dan status belum lunas."""
+    semua = muat_catatan(jalur)
+    if nama:
+        kunci = normalisasi_nama(nama)
+        semua = [c for c in semua if kunci in c.get("nama", "")]
+    if jenis:
+        semua = [c for c in semua if c.get("jenis") == jenis]
+    if hanya_belum_lunas:
+        semua = [c for c in semua if not c.get("lunas", False)]
+    semua.sort(key=lambda c: (c.get("tanggal", ""), c.get("nama", "")))
+    return semua
+
+
+def sisa(catatan: dict) -> int:
+    """Sisa yang belum dibayar dari satu catatan."""
+    return max(0, catatan.get("jumlah", 0) - catatan.get("dibayar", 0))
+
+
+def ringkasan(jalur: str | None = None) -> dict:
+    """Ringkasan: total piutang & hutang yang belum lunas + jumlah catatan."""
+    semua = muat_catatan(jalur)
+    belum = [c for c in semua if not c.get("lunas", False)]
+    return {
+        "jumlah_catatan": len(semua),
+        "belum_lunas": len(belum),
+        "total_piutang": sum(sisa(c) for c in belum if c.get("jenis") == "piutang"),
+        "total_hutang": sum(sisa(c) for c in belum if c.get("jenis") == "hutang"),
+    }
+
+
+def format_rupiah(jumlah: int) -> str:
+    """Format angka jadi 'Rp12.500' (pemisah ribuan titik, gaya Indonesia)."""
+    return "Rp" + f"{jumlah:,}".replace(",", ".")

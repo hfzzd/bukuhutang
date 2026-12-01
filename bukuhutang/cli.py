@@ -1,0 +1,122 @@
+"""CLI BukuHutang — pencatat hutang-piutang untuk warung dan UMKM Indonesia.
+
+Perintah:
+    catat NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
+                      [--keterangan TEKS]
+    daftar [--nama NAMA] [--jenis hutang|piutang] [--belum-lunas]
+    (tanpa perintah)  ringkasan: total piutang & hutang belum lunas
+    --version          tampilkan versi
+
+Kode keluar: 0 sukses / bersih, 1 masukan tidak valid, 2 argumen tidak dikenal.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import __version__
+from .hutang import (
+    daftar_catatan,
+    format_rupiah,
+    ringkasan,
+    sisa,
+    tambah_catatan,
+)
+
+
+def _buat_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="bukuhutang",
+        description="Pencatat hutang-piutang untuk warung dan UMKM Indonesia.",
+    )
+    parser.add_argument("--version", action="version", version=f"bukuhutang {__version__}")
+    sub = parser.add_subparsers(dest="perintah")
+
+    p_catat = sub.add_parser("catat", help="Catat hutang atau piutang baru.")
+    p_catat.add_argument("nama", help="Nama orang yang berhutang / memberi hutang.")
+    p_catat.add_argument("jumlah", type=int, help="Jumlah dalam rupiah (bilangan bulat > 0).")
+    p_catat.add_argument(
+        "--jenis",
+        choices=["hutang", "piutang"],
+        default="piutang",
+        help="hutang = saya berhutang ke orang itu; piutang = orang itu berhutang ke saya (bawaan).",
+    )
+    p_catat.add_argument("--tanggal", help="Tanggal YYYY-MM-DD (bawaan: hari ini).")
+    p_catat.add_argument("--keterangan", default="", help="Keterangan singkat, mis. 'belanja sembako'.")
+
+    p_daftar = sub.add_parser("daftar", help="Lihat daftar catatan.")
+    p_daftar.add_argument("--nama", help="Saring berdasarkan nama (cocok sebagian).")
+    p_daftar.add_argument("--jenis", choices=["hutang", "piutang"], help="Saring berdasarkan jenis.")
+    p_daftar.add_argument("--belum-lunas", action="store_true", help="Hanya yang belum lunas.")
+    return parser
+
+
+def _tampil_catat(args) -> int:
+    try:
+        catatan = tambah_catatan(
+            nama=args.nama,
+            jumlah=args.jumlah,
+            jenis=args.jenis,
+            tanggal=args.tanggal,
+            keterangan=args.keterangan,
+        )
+    except ValueError as e:
+        print(f"Maaf, tidak bisa dicatat: {e}", file=sys.stderr)
+        return 1
+    jenis_kata = "Piutang" if catatan["jenis"] == "piutang" else "Hutang"
+    ket = f" — {catatan['keterangan']}" if catatan["keterangan"] else ""
+    print(
+        f"Tercatat: {jenis_kata} {format_rupiah(catatan['jumlah'])} "
+        f"atas nama {catatan['nama']} ({catatan['tanggal']}){ket}."
+    )
+    return 0
+
+
+def _tampil_daftar(args) -> int:
+    catatan = daftar_catatan(
+        nama=args.nama, jenis=args.jenis, hanya_belum_lunas=args.belum_lunas
+    )
+    if not catatan:
+        print("Belum ada catatan yang cocok.")
+        return 0
+    for c in catatan:
+        jenis_kata = "Piutang" if c["jenis"] == "piutang" else "Hutang"
+        status = "lunas" if c.get("lunas") else f"sisa {format_rupiah(sisa(c))}"
+        ket = f" — {c['keterangan']}" if c.get("keterangan") else ""
+        print(
+            f"{c['tanggal']}  {jenis_kata:<7} {format_rupiah(c['jumlah']):>12}  "
+            f"{c['nama']}  ({status}){ket}"
+        )
+    return 0
+
+
+def _tampil_ringkasan() -> int:
+    r = ringkasan()
+    if r["jumlah_catatan"] == 0:
+        print("Belum ada catatan hutang-piutang.")
+        print("Mulai dengan: bukuhutang catat \"Budi\" 50000 --keterangan \"belanja sembako\"")
+        return 0
+    print(f"Catatan: {r['jumlah_catatan']} ({r['belum_lunas']} belum lunas)")
+    print(f"Piutang belum tertagih: {format_rupiah(r['total_piutang'])}")
+    print(f"Hutang belum dibayar  : {format_rupiah(r['total_hutang'])}")
+    return 0
+
+
+def jalankan(argv=None) -> int:
+    """Titik masuk CLI; kembalikan kode keluar (0/1/2)."""
+    parser = _buat_parser()
+    args = parser.parse_args(argv)
+    if args.perintah == "catat":
+        return _tampil_catat(args)
+    if args.perintah == "daftar":
+        return _tampil_daftar(args)
+    return _tampil_ringkasan()
+
+
+def main() -> None:
+    sys.exit(jalankan())
+
+
+if __name__ == "__main__":
+    main()
