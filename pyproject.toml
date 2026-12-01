@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bukuhutang"
+version = "0.1.0"
+description = "Pencatat hutang-piutang untuk warung dan UMKM Indonesia"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "Hafizd Ammar", email = "hafizdammar@gmail.com"}]
+
+[project.scripts]
+bukuhutang = "bukuhutang.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["bukuhutang*"]
