@@ -5,6 +5,7 @@ Perintah:
                       [--keterangan TEKS]
     daftar [--nama NAMA] [--jenis hutang|piutang] [--belum-lunas]
     bayar NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
+    orang [--nama NAMA]  ringkasan per orang (tanpa nama: semua orang)
     (tanpa perintah)  ringkasan: total piutang & hutang belum lunas
     --version          tampilkan versi
 
@@ -22,6 +23,7 @@ from .hutang import (
     daftar_catatan,
     format_rupiah,
     ringkasan,
+    ringkasan_per_orang,
     sisa,
     tambah_catatan,
 )
@@ -62,6 +64,9 @@ def _buat_parser() -> argparse.ArgumentParser:
         help="piutang = orang itu membayar ke saya (bawaan); hutang = saya membayar ke orang itu.",
     )
     p_bayar.add_argument("--tanggal", help="Tanggal pembayaran YYYY-MM-DD (bawaan: hari ini).")
+
+    p_orang = sub.add_parser("orang", help="Ringkasan hutang-piutang per orang.")
+    p_orang.add_argument("--nama", help="Hanya orang ini (tanpa --nama: semua orang).")
     return parser
 
 
@@ -129,6 +134,22 @@ def _tampil_bayar(args) -> int:
     return 0
 
 
+def _tampil_orang(args) -> int:
+    orang = ringkasan_per_orang(nama=args.nama)
+    if not orang:
+        if args.nama:
+            print(f"Belum ada catatan atas nama {args.nama}.")
+        else:
+            print("Belum ada catatan hutang-piutang.")
+        return 0
+    for o in orang:
+        print(f"{o['nama']}:")
+        print(f"  Piutang: total {format_rupiah(o['total_piutang'])}, sisa {format_rupiah(o['sisa_piutang'])}")
+        print(f"  Hutang : total {format_rupiah(o['total_hutang'])}, sisa {format_rupiah(o['sisa_hutang'])}")
+        print(f"  Catatan belum lunas: {o['belum_lunas']}")
+    return 0
+
+
 def _tampil_ringkasan() -> int:
     r = ringkasan()
     if r["jumlah_catatan"] == 0:
@@ -151,6 +172,8 @@ def jalankan(argv=None) -> int:
         return _tampil_daftar(args)
     if args.perintah == "bayar":
         return _tampil_bayar(args)
+    if args.perintah == "orang":
+        return _tampil_orang(args)
     return _tampil_ringkasan()
 
 

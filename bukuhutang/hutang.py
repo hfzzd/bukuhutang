@@ -211,6 +211,45 @@ def ringkasan(jalur: str | None = None) -> dict:
     }
 
 
+def ringkasan_per_orang(nama: str | None = None, jalur: str | None = None) -> list:
+    """Ringkasan per orang, terurut nama.
+
+    Tiap entri: {"nama", "total_piutang", "total_hutang", "sisa_piutang",
+    "sisa_hutang", "belum_lunas"} — total = jumlah seluruh catatan jenis itu,
+    sisa = jumlah sisa catatan yang belum lunas, belum_lunas = jumlah catatan
+    yang belum lunas. Bila nama diisi, hanya orang itu (cocok persis setelah
+    normalisasi); bila tidak ada yang cocok, kembalikan daftar kosong.
+    """
+    semua = muat_catatan(jalur)
+    if nama:
+        kunci = normalisasi_nama(nama)
+        semua = [c for c in semua if c.get("nama") == kunci]
+    per_orang: dict[str, dict] = {}
+    for c in semua:
+        entri = per_orang.setdefault(
+            c.get("nama", ""),
+            {
+                "nama": c.get("nama", ""),
+                "total_piutang": 0,
+                "total_hutang": 0,
+                "sisa_piutang": 0,
+                "sisa_hutang": 0,
+                "belum_lunas": 0,
+            },
+        )
+        if c.get("jenis") == "piutang":
+            entri["total_piutang"] += c.get("jumlah", 0)
+            if not c.get("lunas", False):
+                entri["sisa_piutang"] += sisa(c)
+        elif c.get("jenis") == "hutang":
+            entri["total_hutang"] += c.get("jumlah", 0)
+            if not c.get("lunas", False):
+                entri["sisa_hutang"] += sisa(c)
+        if not c.get("lunas", False):
+            entri["belum_lunas"] += 1
+    return [per_orang[k] for k in sorted(per_orang)]
+
+
 def format_rupiah(jumlah: int) -> str:
     """Format angka jadi 'Rp12.500' (pemisah ribuan titik, gaya Indonesia)."""
     return "Rp" + f"{jumlah:,}".replace(",", ".")
