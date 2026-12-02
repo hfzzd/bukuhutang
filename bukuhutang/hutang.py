@@ -256,6 +256,40 @@ def ringkasan_per_orang(nama: str | None = None, jalur: str | None = None) -> li
     return [per_orang[k] for k in sorted(per_orang)]
 
 
+def jatuh_tempo_mendekat(
+    dalam_hari: int = 7,
+    hari_ini: str | None = None,
+    jalur: str | None = None,
+) -> list:
+    """Catatan belum lunas yang jatuh temponya sudah lewat atau tinggal
+    <= dalam_hari lagi, terurut jatuh tempo.
+
+    Tiap entri adalah salinan catatan + "selisih_hari" (negatif = sudah lewat
+    sekian hari, 0 = hari ini, positif = sekian hari lagi). Catatan tanpa
+    jatuh tempo, yang sudah lunas, atau jatuh temponya rusak tidak masuk.
+    """
+    if not isinstance(dalam_hari, int) or isinstance(dalam_hari, bool) or dalam_hari < 0:
+        raise ValueError("Jumlah hari harus bilangan bulat 0 atau lebih.")
+    hari_ini = hari_ini or date.today().isoformat()
+    if validasi_tanggal(hari_ini) is None:
+        raise ValueError("Tanggal hari ini harus format YYYY-MM-DD yang valid.")
+    acuan = date.fromisoformat(hari_ini)
+    hasil = []
+    for c in muat_catatan(jalur):
+        if c.get("lunas") or not c.get("jatuh_tempo"):
+            continue
+        tempo = validasi_tanggal(c["jatuh_tempo"])
+        if tempo is None:
+            continue
+        selisih = (date.fromisoformat(tempo) - acuan).days
+        if selisih <= dalam_hari:
+            entri = dict(c)
+            entri["selisih_hari"] = selisih
+            hasil.append(entri)
+    hasil.sort(key=lambda c: (c.get("jatuh_tempo", ""), c.get("nama", "")))
+    return hasil
+
+
 def format_rupiah(jumlah: int) -> str:
     """Format angka jadi 'Rp12.500' (pemisah ribuan titik, gaya Indonesia)."""
     return "Rp" + f"{jumlah:,}".replace(",", ".")

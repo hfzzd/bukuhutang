@@ -6,6 +6,7 @@ Perintah:
     daftar [--nama NAMA] [--jenis hutang|piutang] [--belum-lunas]
     bayar NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
     orang [--nama NAMA]  ringkasan per orang (tanpa nama: semua orang)
+    ingatkan [--dalam N]  pengingat jatuh tempo (bawaan: 7 hari ke depan)
     (tanpa perintah)  ringkasan: total piutang & hutang belum lunas
     --version          tampilkan versi
 
@@ -22,6 +23,7 @@ from .hutang import (
     bayar,
     daftar_catatan,
     format_rupiah,
+    jatuh_tempo_mendekat,
     ringkasan,
     ringkasan_per_orang,
     sisa,
@@ -68,6 +70,16 @@ def _buat_parser() -> argparse.ArgumentParser:
 
     p_orang = sub.add_parser("orang", help="Ringkasan hutang-piutang per orang.")
     p_orang.add_argument("--nama", help="Hanya orang ini (tanpa --nama: semua orang).")
+
+    p_ingatkan = sub.add_parser(
+        "ingatkan", help="Pengingat hutang-piutang yang jatuh temponya dekat."
+    )
+    p_ingatkan.add_argument(
+        "--dalam",
+        type=int,
+        default=7,
+        help="Jarak hari ke depan yang diingatkan (bawaan: 7; yang sudah lewat selalu masuk).",
+    )
     return parser
 
 
@@ -158,6 +170,42 @@ def _tampil_orang(args) -> int:
     return 0
 
 
+def _tampil_ingatkan(args) -> int:
+    try:
+        daftar = jatuh_tempo_mendekat(dalam_hari=args.dalam)
+    except ValueError as e:
+        print(f"Maaf, tidak bisa mengingatkan: {e}", file=sys.stderr)
+        return 1
+    if not daftar:
+        print(f"Tidak ada hutang-piutang yang jatuh tempo dalam {args.dalam} hari ke depan. Aman!")
+        return 0
+    lewat = [c for c in daftar if c["selisih_hari"] < 0]
+    dekat = [c for c in daftar if c["selisih_hari"] >= 0]
+    if lewat:
+        print("Sudah lewat jatuh tempo:")
+        for c in lewat:
+            jenis_kata = "Piutang" if c["jenis"] == "piutang" else "Hutang"
+            print(
+                f"  {c['nama']}: {jenis_kata.lower()} {format_rupiah(sisa(c))} — "
+                f"lewat {-c['selisih_hari']} hari (jatuh tempo {c['jatuh_tempo']})"
+            )
+    if dekat:
+        print(f"Jatuh tempo dalam {args.dalam} hari ke depan:")
+        for c in dekat:
+            jenis_kata = "Piutang" if c["jenis"] == "piutang" else "Hutang"
+            if c["selisih_hari"] == 0:
+                kapan = "hari ini"
+            elif c["selisih_hari"] == 1:
+                kapan = "besok"
+            else:
+                kapan = f"{c['selisih_hari']} hari lagi"
+            print(
+                f"  {c['nama']}: {jenis_kata.lower()} {format_rupiah(sisa(c))} — "
+                f"{kapan} (jatuh tempo {c['jatuh_tempo']})"
+            )
+    return 0
+
+
 def _tampil_ringkasan() -> int:
     r = ringkasan()
     if r["jumlah_catatan"] == 0:
@@ -182,6 +230,8 @@ def jalankan(argv=None) -> int:
         return _tampil_bayar(args)
     if args.perintah == "orang":
         return _tampil_orang(args)
+    if args.perintah == "ingatkan":
+        return _tampil_ingatkan(args)
     return _tampil_ringkasan()
 
 
