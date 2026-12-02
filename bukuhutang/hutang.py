@@ -137,6 +137,68 @@ def sisa(catatan: dict) -> int:
     return max(0, catatan.get("jumlah", 0) - catatan.get("dibayar", 0))
 
 
+def bayar(
+    nama: str,
+    jumlah: int,
+    jenis: str = "piutang",
+    tanggal: str | None = None,
+    jalur: str | None = None,
+) -> dict:
+    """Bayar cicilan untuk satu orang+jenis, FIFO dari catatan tertua.
+
+    Bayar sebagian boleh; bayar melebihi total sisa ditolak (ValueError).
+    Catatan yang sisanya habis ditandai lunas. Kembalikan ringkasan
+    pembayaran: {"nama", "jenis", "dibayar", "sisa", "lunas",
+    "catatan_dibayar"} — "lunas" True bila tidak ada lagi sisa orang itu.
+    """
+    nama = normalisasi_nama(nama)
+    if not nama:
+        raise ValueError("Nama tidak boleh kosong.")
+    if jenis not in JENIS_VALID:
+        raise ValueError("Jenis harus 'hutang' atau 'piutang'.")
+    if not isinstance(jumlah, int) or isinstance(jumlah, bool) or jumlah <= 0:
+        raise ValueError("Jumlah harus bilangan bulat lebih dari 0.")
+    tanggal = tanggal or date.today().isoformat()
+    if validasi_tanggal(tanggal) is None:
+        raise ValueError("Tanggal harus format YYYY-MM-DD yang valid.")
+    semua = muat_catatan(jalur)
+    belum = [
+        c
+        for c in semua
+        if c.get("nama") == nama and c.get("jenis") == jenis and not c.get("lunas", False)
+    ]
+    if not belum:
+        kata = "piutang" if jenis == "piutang" else "hutang"
+        raise ValueError(f"Tidak ada {kata} atas nama {nama} yang belum lunas.")
+    total_sisa = sum(sisa(c) for c in belum)
+    if jumlah > total_sisa:
+        raise ValueError(
+            f"Jumlah {format_rupiah(jumlah)} melebihi sisa "
+            f"{format_rupiah(total_sisa)} atas nama {nama}."
+        )
+    belum.sort(key=lambda c: (c.get("tanggal", ""),))
+    tersisa = jumlah
+    kena = 0
+    for c in belum:
+        if tersisa <= 0:
+            break
+        bagian = min(sisa(c), tersisa)
+        c["dibayar"] = c.get("dibayar", 0) + bagian
+        tersisa -= bagian
+        kena += 1
+        if sisa(c) == 0:
+            c["lunas"] = True
+    simpan_catatan(semua, jalur)
+    return {
+        "nama": nama,
+        "jenis": jenis,
+        "dibayar": jumlah,
+        "sisa": total_sisa - jumlah,
+        "lunas": total_sisa - jumlah == 0,
+        "catatan_dibayar": kena,
+    }
+
+
 def ringkasan(jalur: str | None = None) -> dict:
     """Ringkasan: total piutang & hutang yang belum lunas + jumlah catatan."""
     semua = muat_catatan(jalur)

@@ -4,6 +4,7 @@ Perintah:
     catat NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
                       [--keterangan TEKS]
     daftar [--nama NAMA] [--jenis hutang|piutang] [--belum-lunas]
+    bayar NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
     (tanpa perintah)  ringkasan: total piutang & hutang belum lunas
     --version          tampilkan versi
 
@@ -17,6 +18,7 @@ import sys
 
 from . import __version__
 from .hutang import (
+    bayar,
     daftar_catatan,
     format_rupiah,
     ringkasan,
@@ -49,6 +51,17 @@ def _buat_parser() -> argparse.ArgumentParser:
     p_daftar.add_argument("--nama", help="Saring berdasarkan nama (cocok sebagian).")
     p_daftar.add_argument("--jenis", choices=["hutang", "piutang"], help="Saring berdasarkan jenis.")
     p_daftar.add_argument("--belum-lunas", action="store_true", help="Hanya yang belum lunas.")
+
+    p_bayar = sub.add_parser("bayar", help="Bayar cicilan hutang atau piutang.")
+    p_bayar.add_argument("nama", help="Nama orang yang membayar / dibayar.")
+    p_bayar.add_argument("jumlah", type=int, help="Jumlah yang dibayar dalam rupiah (bilangan bulat > 0).")
+    p_bayar.add_argument(
+        "--jenis",
+        choices=["hutang", "piutang"],
+        default="piutang",
+        help="piutang = orang itu membayar ke saya (bawaan); hutang = saya membayar ke orang itu.",
+    )
+    p_bayar.add_argument("--tanggal", help="Tanggal pembayaran YYYY-MM-DD (bawaan: hari ini).")
     return parser
 
 
@@ -91,6 +104,31 @@ def _tampil_daftar(args) -> int:
     return 0
 
 
+def _tampil_bayar(args) -> int:
+    try:
+        hasil = bayar(
+            nama=args.nama,
+            jumlah=args.jumlah,
+            jenis=args.jenis,
+            tanggal=args.tanggal,
+        )
+    except ValueError as e:
+        print(f"Maaf, tidak bisa dibayar: {e}", file=sys.stderr)
+        return 1
+    jenis_kata = "Piutang" if hasil["jenis"] == "piutang" else "Hutang"
+    if hasil["lunas"]:
+        print(
+            f"Lunas! {jenis_kata} {hasil['nama']} sudah dibayar "
+            f"{format_rupiah(hasil['dibayar'])} — tidak ada sisa."
+        )
+    else:
+        print(
+            f"Terima kasih, {jenis_kata.lower()} {hasil['nama']} sudah dibayar "
+            f"{format_rupiah(hasil['dibayar'])}, sisa {format_rupiah(hasil['sisa'])}."
+        )
+    return 0
+
+
 def _tampil_ringkasan() -> int:
     r = ringkasan()
     if r["jumlah_catatan"] == 0:
@@ -111,6 +149,8 @@ def jalankan(argv=None) -> int:
         return _tampil_catat(args)
     if args.perintah == "daftar":
         return _tampil_daftar(args)
+    if args.perintah == "bayar":
+        return _tampil_bayar(args)
     return _tampil_ringkasan()
 
 
