@@ -9,6 +9,7 @@ Satu catatan adalah dict:
         "keterangan": str (boleh kosong),
         "dibayar": int (rupiah yang sudah dibayar, mulai 0),
         "lunas": bool,
+        "jatuh_tempo": "YYYY-MM-DD" (opsional, "" bila tidak ada batas waktu),
     }
 
 Arti jenis:
@@ -84,6 +85,7 @@ def tambah_catatan(
     jenis: str = "piutang",
     tanggal: str | None = None,
     keterangan: str = "",
+    jatuh_tempo: str | None = None,
     jalur: str | None = None,
 ) -> dict:
     """Tambah satu catatan baru. Raise ValueError bila masukan tidak valid."""
@@ -97,6 +99,9 @@ def tambah_catatan(
     tanggal = tanggal or date.today().isoformat()
     if validasi_tanggal(tanggal) is None:
         raise ValueError("Tanggal harus format YYYY-MM-DD yang valid.")
+    jatuh_tempo = jatuh_tempo or ""
+    if jatuh_tempo and validasi_tanggal(jatuh_tempo) is None:
+        raise ValueError("Jatuh tempo harus format YYYY-MM-DD yang valid.")
     catatan = {
         "tanggal": tanggal,
         "nama": nama,
@@ -105,6 +110,7 @@ def tambah_catatan(
         "keterangan": keterangan.strip(),
         "dibayar": 0,
         "lunas": False,
+        "jatuh_tempo": jatuh_tempo,
     }
     semua = muat_catatan(jalur)
     semua.append(catatan)

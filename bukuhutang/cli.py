@@ -2,7 +2,7 @@
 
 Perintah:
     catat NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
-                      [--keterangan TEKS]
+                      [--keterangan TEKS] [--jatuh-tempo YYYY-MM-DD]
     daftar [--nama NAMA] [--jenis hutang|piutang] [--belum-lunas]
     bayar NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
     orang [--nama NAMA]  ringkasan per orang (tanpa nama: semua orang)
@@ -48,6 +48,7 @@ def _buat_parser() -> argparse.ArgumentParser:
     )
     p_catat.add_argument("--tanggal", help="Tanggal YYYY-MM-DD (bawaan: hari ini).")
     p_catat.add_argument("--keterangan", default="", help="Keterangan singkat, mis. 'belanja sembako'.")
+    p_catat.add_argument("--jatuh-tempo", help="Batas waktu bayar YYYY-MM-DD (opsional, untuk pengingat).")
 
     p_daftar = sub.add_parser("daftar", help="Lihat daftar catatan.")
     p_daftar.add_argument("--nama", help="Saring berdasarkan nama (cocok sebagian).")
@@ -78,15 +79,19 @@ def _tampil_catat(args) -> int:
             jenis=args.jenis,
             tanggal=args.tanggal,
             keterangan=args.keterangan,
+            jatuh_tempo=args.jatuh_tempo,
         )
     except ValueError as e:
         print(f"Maaf, tidak bisa dicatat: {e}", file=sys.stderr)
         return 1
     jenis_kata = "Piutang" if catatan["jenis"] == "piutang" else "Hutang"
     ket = f" — {catatan['keterangan']}" if catatan["keterangan"] else ""
+    tempo = (
+        f" (jatuh tempo {catatan['jatuh_tempo']})" if catatan.get("jatuh_tempo") else ""
+    )
     print(
         f"Tercatat: {jenis_kata} {format_rupiah(catatan['jumlah'])} "
-        f"atas nama {catatan['nama']} ({catatan['tanggal']}){ket}."
+        f"atas nama {catatan['nama']} ({catatan['tanggal']}){tempo}{ket}."
     )
     return 0
 
@@ -102,9 +107,12 @@ def _tampil_daftar(args) -> int:
         jenis_kata = "Piutang" if c["jenis"] == "piutang" else "Hutang"
         status = "lunas" if c.get("lunas") else f"sisa {format_rupiah(sisa(c))}"
         ket = f" — {c['keterangan']}" if c.get("keterangan") else ""
+        tempo = (
+            f" · jatuh tempo {c['jatuh_tempo']}" if c.get("jatuh_tempo") else ""
+        )
         print(
             f"{c['tanggal']}  {jenis_kata:<7} {format_rupiah(c['jumlah']):>12}  "
-            f"{c['nama']}  ({status}){ket}"
+            f"{c['nama']}  ({status}){tempo}{ket}"
         )
     return 0
 
