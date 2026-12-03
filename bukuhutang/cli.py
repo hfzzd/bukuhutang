@@ -7,6 +7,8 @@ Perintah:
     bayar NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
     orang [--nama NAMA]  ringkasan per orang (tanpa nama: semua orang)
     ingatkan [--dalam N]  pengingat jatuh tempo (bawaan: 7 hari ke depan)
+    ekspor [--ke BERKAS]  ekspor semua catatan ke CSV (bawaan: bukuhutang.csv)
+    laporan [YYYY-MM]     laporan bulanan (bawaan: bulan berjalan)
     (tanpa perintah)  ringkasan: total piutang & hutang belum lunas
     --version          tampilkan versi
 
@@ -16,12 +18,14 @@ Kode keluar: 0 sukses / bersih, 1 masukan tidak valid, 2 argumen tidak dikenal.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import __version__
 from .hutang import (
     bayar,
     daftar_catatan,
+    ekspor_csv,
     format_rupiah,
     jatuh_tempo_mendekat,
     ringkasan,
@@ -79,6 +83,13 @@ def _buat_parser() -> argparse.ArgumentParser:
         type=int,
         default=7,
         help="Jarak hari ke depan yang diingatkan (bawaan: 7; yang sudah lewat selalu masuk).",
+    )
+
+    p_ekspor = sub.add_parser("ekspor", help="Ekspor semua catatan ke CSV.")
+    p_ekspor.add_argument(
+        "--ke",
+        default="bukuhutang.csv",
+        help="Berkas tujuan (bawaan: bukuhutang.csv di direktori kerja; bila sudah ada, ditimpa).",
     )
     return parser
 
@@ -206,6 +217,26 @@ def _tampil_ingatkan(args) -> int:
     return 0
 
 
+def _tampil_ekspor(args) -> int:
+    sudah_ada = os.path.exists(args.ke)
+    try:
+        hasil = ekspor_csv(jalur_csv=args.ke)
+    except OSError as e:
+        print(f"Maaf, tidak bisa mengekspor: {e}", file=sys.stderr)
+        return 1
+    if hasil["baris"] == 0:
+        print(
+            f"Belum ada catatan untuk diekspor — berkas {hasil['berkas']} "
+            "dibuat berisi header saja."
+        )
+        return 0
+    timpa = " (menimpa berkas lama)" if sudah_ada else ""
+    print(
+        f"Berhasil! {hasil['baris']} catatan diekspor ke {hasil['berkas']}{timpa}."
+    )
+    return 0
+
+
 def _tampil_ringkasan() -> int:
     r = ringkasan()
     if r["jumlah_catatan"] == 0:
@@ -232,6 +263,8 @@ def jalankan(argv=None) -> int:
         return _tampil_orang(args)
     if args.perintah == "ingatkan":
         return _tampil_ingatkan(args)
+    if args.perintah == "ekspor":
+        return _tampil_ekspor(args)
     return _tampil_ringkasan()
 
 

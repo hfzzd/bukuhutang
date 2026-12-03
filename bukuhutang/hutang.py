@@ -20,6 +20,7 @@ Arti jenis:
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 from datetime import date
@@ -293,3 +294,45 @@ def jatuh_tempo_mendekat(
 def format_rupiah(jumlah: int) -> str:
     """Format angka jadi 'Rp12.500' (pemisah ribuan titik, gaya Indonesia)."""
     return "Rp" + f"{jumlah:,}".replace(",", ".")
+
+
+KOLOM_CSV = (
+    "tanggal",
+    "nama",
+    "jenis",
+    "jumlah",
+    "dibayar",
+    "sisa",
+    "lunas",
+    "jatuh_tempo",
+    "keterangan",
+)
+
+
+def ekspor_csv(jalur_csv: str | None = None, jalur: str | None = None) -> dict:
+    """Tulis semua catatan ke CSV (terurut tanggal lalu nama).
+
+    Kolom: tanggal, nama, jenis, jumlah, dibayar, sisa, lunas (ya/tidak),
+    jatuh_tempo, keterangan. Berkas yang sudah ada ditimpa. Kembalikan
+    {"berkas": jalur_csv, "baris": jumlah catatan yang ditulis}.
+    """
+    jalur_csv = jalur_csv or "bukuhutang.csv"
+    catatan = daftar_catatan(jalur=jalur)
+    with open(jalur_csv, "w", encoding="utf-8", newline="") as f:
+        tulis = csv.writer(f)
+        tulis.writerow(KOLOM_CSV)
+        for c in catatan:
+            tulis.writerow(
+                [
+                    c.get("tanggal", ""),
+                    c.get("nama", ""),
+                    c.get("jenis", ""),
+                    c.get("jumlah", 0),
+                    c.get("dibayar", 0),
+                    sisa(c),
+                    "ya" if c.get("lunas") else "tidak",
+                    c.get("jatuh_tempo", ""),
+                    c.get("keterangan", ""),
+                ]
+            )
+    return {"berkas": jalur_csv, "baris": len(catatan)}
