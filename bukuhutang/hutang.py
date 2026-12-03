@@ -309,6 +309,67 @@ KOLOM_CSV = (
 )
 
 
+def validasi_bulan(teks: str) -> str | None:
+    """Kembalikan bulan apa adanya bila format YYYY-MM valid, else None."""
+    try:
+        tahun, bulan = (int(b) for b in teks.split("-"))
+        date(tahun, bulan, 1)
+    except (ValueError, AttributeError):
+        return None
+    if len(teks) != 7 or teks[4] != "-":
+        return None
+    return teks
+
+
+def laporan_bulanan(bulan: str | None = None, jalur: str | None = None) -> dict:
+    """Laporan satu bulan (bawaan: bulan berjalan) dari catatan yang
+    tanggalnya di bulan itu.
+
+    Data tidak menyimpan riwayat bayar per tanggal, jadi "total dibayar"
+    dihitung dari kolom dibayar pada catatan bulan itu — bukan dari tanggal
+    pembayaran. Kembalikan dict: {"bulan", "jumlah_catatan",
+    "total_piutang", "total_hutang", "total_dibayar", "lunas",
+    "per_orang"} — per_orang terurut nama, tiap entri {"nama",
+    "total_piutang", "total_hutang", "dibayar", "lunas"}.
+    """
+    bulan = bulan or date.today().strftime("%Y-%m")
+    if validasi_bulan(bulan) is None:
+        raise ValueError("Bulan harus format YYYY-MM yang valid, mis. 2026-12.")
+    semua = [c for c in muat_catatan(jalur) if c.get("tanggal", "").startswith(bulan)]
+    per_orang: dict[str, dict] = {}
+    for c in semua:
+        entri = per_orang.setdefault(
+            c.get("nama", ""),
+            {
+                "nama": c.get("nama", ""),
+                "total_piutang": 0,
+                "total_hutang": 0,
+                "dibayar": 0,
+                "lunas": 0,
+            },
+        )
+        if c.get("jenis") == "piutang":
+            entri["total_piutang"] += c.get("jumlah", 0)
+        elif c.get("jenis") == "hutang":
+            entri["total_hutang"] += c.get("jumlah", 0)
+        entri["dibayar"] += c.get("dibayar", 0)
+        if c.get("lunas", False):
+            entri["lunas"] += 1
+    return {
+        "bulan": bulan,
+        "jumlah_catatan": len(semua),
+        "total_piutang": sum(
+            c.get("jumlah", 0) for c in semua if c.get("jenis") == "piutang"
+        ),
+        "total_hutang": sum(
+            c.get("jumlah", 0) for c in semua if c.get("jenis") == "hutang"
+        ),
+        "total_dibayar": sum(c.get("dibayar", 0) for c in semua),
+        "lunas": sum(1 for c in semua if c.get("lunas", False)),
+        "per_orang": [per_orang[k] for k in sorted(per_orang)],
+    }
+
+
 def ekspor_csv(jalur_csv: str | None = None, jalur: str | None = None) -> dict:
     """Tulis semua catatan ke CSV (terurut tanggal lalu nama).
 

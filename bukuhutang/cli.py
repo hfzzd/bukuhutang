@@ -28,6 +28,7 @@ from .hutang import (
     ekspor_csv,
     format_rupiah,
     jatuh_tempo_mendekat,
+    laporan_bulanan,
     ringkasan,
     ringkasan_per_orang,
     sisa,
@@ -90,6 +91,13 @@ def _buat_parser() -> argparse.ArgumentParser:
         "--ke",
         default="bukuhutang.csv",
         help="Berkas tujuan (bawaan: bukuhutang.csv di direktori kerja; bila sudah ada, ditimpa).",
+    )
+
+    p_laporan = sub.add_parser("laporan", help="Laporan bulanan hutang-piutang.")
+    p_laporan.add_argument(
+        "bulan",
+        nargs="?",
+        help="Bulan YYYY-MM, mis. 2026-12 (bawaan: bulan berjalan).",
     )
     return parser
 
@@ -237,6 +245,35 @@ def _tampil_ekspor(args) -> int:
     return 0
 
 
+def _tampil_laporan(args) -> int:
+    try:
+        lap = laporan_bulanan(bulan=args.bulan)
+    except ValueError as e:
+        print(f"Maaf, tidak bisa menampilkan laporan: {e}", file=sys.stderr)
+        return 1
+    if lap["jumlah_catatan"] == 0:
+        print(f"Belum ada catatan di bulan {lap['bulan']}.")
+        return 0
+    print(f"Laporan {lap['bulan']}:")
+    print(f"  Catatan baru : {lap['jumlah_catatan']}")
+    print(f"  Piutang dicatat: {format_rupiah(lap['total_piutang'])}")
+    print(f"  Hutang dicatat : {format_rupiah(lap['total_hutang'])}")
+    print(f"  Sudah dibayar  : {format_rupiah(lap['total_dibayar'])}")
+    print(f"  Catatan lunas  : {lap['lunas']}")
+    print("  Per orang:")
+    for o in lap["per_orang"]:
+        print(
+            f"    {o['nama']}: piutang {format_rupiah(o['total_piutang'])}, "
+            f"hutang {format_rupiah(o['total_hutang'])}, "
+            f"dibayar {format_rupiah(o['dibayar'])}, lunas {o['lunas']}"
+        )
+    print(
+        "  (Total dibayar dihitung dari catatan bulan ini; "
+        "riwayat bayar per tanggal belum disimpan.)"
+    )
+    return 0
+
+
 def _tampil_ringkasan() -> int:
     r = ringkasan()
     if r["jumlah_catatan"] == 0:
@@ -265,6 +302,8 @@ def jalankan(argv=None) -> int:
         return _tampil_ingatkan(args)
     if args.perintah == "ekspor":
         return _tampil_ekspor(args)
+    if args.perintah == "laporan":
+        return _tampil_laporan(args)
     return _tampil_ringkasan()
 
 
