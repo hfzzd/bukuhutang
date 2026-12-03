@@ -4,11 +4,13 @@ Tiap test memakai berkas data sendiri di /tmp (env BUKUHUTANG_DATA),
 jadi tidak menyentuh data asli pengguna.
 """
 
+import csv
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date, timedelta
 
 AKAR_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -89,6 +91,18 @@ class TestCatat(BasisCLITest):
         r = self.jalan("catat", "Budi", "50000", "--jenis", "pinjaman")
         self.assertEqual(r.returncode, 2)  # argparse menolak pilihan
 
+    def test_catat_dengan_jatuh_tempo(self):
+        r = self.jalan("catat", "Budi", "50000", "--tanggal", "2026-12-01",
+                       "--jatuh-tempo", "2026-12-10")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("jatuh tempo 2026-12-10", r.stdout)
+
+    def test_catat_jatuh_tempo_tidak_valid_error_ramah_exit_1(self):
+        r = self.jalan("catat", "Budi", "50000", "--jatuh-tempo", "2026-13-40")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Maaf", r.stderr)
+        self.assertIn("YYYY-MM-DD", r.stderr)
+
 
 class TestDaftar(BasisCLITest):
     def setUp(self):
@@ -131,6 +145,15 @@ class TestDaftar(BasisCLITest):
         self.assertEqual(r.returncode, 0)
         self.assertNotIn("siti", r.stdout)
         self.assertIn("budi", r.stdout)
+
+    def test_daftar_tampilkan_jatuh_tempo_bila_ada(self):
+        self.jalan("catat", "Rina", "30000", "--tanggal", "2026-12-03",
+                   "--jatuh-tempo", "2026-12-10")
+        r = self.jalan("daftar")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("jatuh tempo 2026-12-10", r.stdout)
+        # Catatan tanpa tempo tidak menampilkan frasa itu.
+        self.assertEqual(r.stdout.count("jatuh tempo"), 1)
 
 
 class TestBayar(BasisCLITest):
@@ -205,3 +228,159 @@ class TestOrang(BasisCLITest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestIngatkan(BasisCLITest):
+    def setUp(self):
+        super().setUp()
+        # Tanggal relatif terhadap hari ini (VM), supaya test tidak rapuh.
+        hari_ini = date.today()
+        self.tempo = lambda n: (hari_ini + timedelta(days=n)).isoformat()
+        self.jalan("catat", "Lewat", "50000", "--tanggal", "2026-12-01",
+                   "--jatuh-tempo", self.tempo(-2))
+        self.jalan("catat", "HariIni", "10000", "--tanggal", "2026-12-01",
+                   "--jatuh-tempo", self.tempo(0))
+        self.jalan("catat", "Besok", "20000", "--tanggal", "2026-12-02",
+                   "--jatuh-tempo", self.tempo(1))
+        self.jalan("catat", "Jauh", "40000", "--tanggal", "2026-12-02",
+                   "--jatuh-tempo", self.tempo(20))
+        self.jalan("catat", "TanpaTempo", "60000", "--tanggal", "2026-12-02")
+        self.jalan("catat", "Lunas", "70000", "--tanggal", "2026-11-01",
+                   "--jatuh-tempo", self.tempo(-30))
+        self.jalan("bayar", "Lunas", "70000")
+
+    def test_ingatkan_kelompokkan_lewat_dan_dekat(self):
+        r = self.jalan("ingatkan")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Sudah lewat jatuh tempo:", r.stdout)
+        self.assertIn("lewat 2 hari", r.stdout)
+        self.assertIn("Jatuh tempo dalam 7 hari ke depan:", r.stdout)
+        self.assertIn("hari ini", r.stdout)
+        self.assertIn("besok", r.stdout)
+        self.assertIn("lewat", r.stdout)
+        self.assertIn("hariini", r.stdout)
+        self.assertIn("besok", r.stdout)
+
+    def test_ingatkan_tidak_masukkan_lunas_tanpa_tempo_atau_jauh(self):
+        r = self.jalan("ingatkan")
+        self.assertEqual(r.returncode, 0)
+        self.assertNotIn("jauh", r.stdout)
+        self.assertNotIn("tanpatempo", r.stdout)
+        self.assertNotIn("lunas", r.stdout)
+
+    def test_ingatkan_dalam_nol_hanya_lewat_dan_hari_ini(self):
+        r = self.jalan("ingatkan", "--dalam", "0")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("lewat", r.stdout)
+        self.assertIn("hariini", r.stdout)
+        self.assertNotIn("besok", r.stdout)
+
+    def test_ingatkan_dalam_negatif_ditolak_exit_1(self):
+        r = self.jalan("ingatkan", "--dalam", "-1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Maaf", r.stderr)
+
+    def test_ingatkan_kosong_ramah_exit_0(self):
+        r = self.jalan("ingatkan", "--dalam", "0")
+        # Ada yang lewat + hari ini, jadi pakai jendela kosong lain: hapus data.
+        os.remove(self.data)
+        r = self.jalan("ingatkan")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Aman!", r.stdout)
+
+
+class TestEkspor(BasisCLITest):
+    def setUp(self):
+        super().setUp()
+        self.jalan("catat", "Budi", "50000", "--tanggal", "2026-12-01",
+                   "--keterangan", "sembako", "--jatuh-tempo", "2026-12-10")
+        self.jalan("bayar", "Budi", "20000")
+        self.jalan("catat", "Siti", "75000", "--tanggal", "2026-12-02")
+        self.jalan("bayar", "Siti", "75000")
+        self.csv = os.path.join(self.tmp.name, "keluar.csv")
+
+    def test_ekspor_isi_cocok_dan_pesan_jumlah(self):
+        r = self.jalan("ekspor", "--ke", self.csv)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("2 catatan diekspor ke", r.stdout)
+        with open(self.csv, "r", encoding="utf-8", newline="") as f:
+            baris = list(csv.reader(f))
+        self.assertEqual(
+            baris[0],
+            ["tanggal", "nama", "jenis", "jumlah", "dibayar", "sisa",
+             "lunas", "jatuh_tempo", "keterangan"])
+        self.assertEqual(len(baris), 3)
+        self.assertEqual(
+            baris[1],
+            ["2026-12-01", "budi", "piutang", "50000", "20000", "30000",
+             "tidak", "2026-12-10", "sembako"])
+        self.assertEqual(baris[2][7:9], ["", ""])  # Siti lunas, tanpa tempo
+        self.assertEqual(baris[2][6], "ya")
+
+    def test_ekspor_ke_berkas_bawaan(self):
+        r = self.jalan("ekspor")
+        # Bawaan: bukuhutang.csv di direktori kerja (AKAR_REPO saat test).
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("bukuhutang.csv", r.stdout)
+        bawaan = os.path.join(AKAR_REPO, "bukuhutang.csv")
+        try:
+            self.assertTrue(os.path.exists(bawaan))
+        finally:
+            if os.path.exists(bawaan):
+                os.remove(bawaan)
+
+    def test_ekspor_ulang_menimpa_berkas_lama(self):
+        self.jalan("ekspor", "--ke", self.csv)
+        r = self.jalan("ekspor", "--ke", self.csv)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("menimpa berkas lama", r.stdout)
+
+    def test_ekspor_data_kosong_header_saja(self):
+        os.remove(self.data)
+        r = self.jalan("ekspor", "--ke", self.csv)
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("header saja", r.stdout)
+        with open(self.csv, "r", encoding="utf-8", newline="") as f:
+            self.assertEqual(len(list(csv.reader(f))), 1)
+
+
+class TestLaporan(BasisCLITest):
+    def setUp(self):
+        super().setUp()
+        self.jalan("catat", "Budi", "50000", "--tanggal", "2026-12-01")
+        self.jalan("bayar", "Budi", "20000")
+        self.jalan("catat", "Siti", "75000", "--tanggal", "2026-12-02")
+        self.jalan("bayar", "Siti", "75000")
+        self.jalan("catat", "Pemasok Beras", "200000", "--jenis", "hutang",
+                   "--tanggal", "2026-12-01")
+        self.jalan("catat", "Rina", "30000", "--tanggal", "2026-12-03")
+        self.jalan("bayar", "Rina", "10000")
+        self.jalan("catat", "Andi", "100000", "--tanggal", "2026-11-15")
+
+    def test_laporan_angka_cocok(self):
+        r = self.jalan("laporan", "2026-12")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Laporan 2026-12:", r.stdout)
+        self.assertIn("Catatan baru : 4", r.stdout)
+        self.assertIn("Piutang dicatat: Rp155.000", r.stdout)
+        self.assertIn("Hutang dicatat : Rp200.000", r.stdout)
+        self.assertIn("Sudah dibayar  : Rp105.000", r.stdout)
+        self.assertIn("Catatan lunas  : 1", r.stdout)
+        self.assertIn("budi: piutang Rp50.000, hutang Rp0, dibayar Rp20.000, lunas 0",
+                      r.stdout)
+        self.assertIn("siti: piutang Rp75.000, hutang Rp0, dibayar Rp75.000, lunas 1",
+                      r.stdout)
+        self.assertNotIn("andi", r.stdout)  # catatan November tidak masuk
+
+    def test_laporan_bulan_kosong_ramah_exit_0(self):
+        r = self.jalan("laporan", "2027-01")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Belum ada catatan di bulan 2027-01.", r.stdout)
+
+    def test_laporan_bulan_tidak_valid_ditolak_exit_1(self):
+        for buruk in ("2026-13", "2026-1", "2026-12-01"):
+            with self.subTest(bulan=buruk):
+                r = self.jalan("laporan", buruk)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("Maaf", r.stderr)
+                self.assertIn("YYYY-MM", r.stderr)

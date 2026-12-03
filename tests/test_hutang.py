@@ -1,5 +1,6 @@
 """Unit test lapisan data BukuHutang (bukuhutang.hutang)."""
 
+import csv
 import json
 import os
 import tempfile
@@ -7,9 +8,13 @@ import unittest
 from datetime import date
 
 from bukuhutang.hutang import (
+    KOLOM_CSV,
     bayar,
     daftar_catatan,
+    ekspor_csv,
     format_rupiah,
+    jatuh_tempo_mendekat,
+    laporan_bulanan,
     muat_catatan,
     normalisasi_nama,
     ringkasan,
@@ -17,6 +22,7 @@ from bukuhutang.hutang import (
     simpan_catatan,
     sisa,
     tambah_catatan,
+    validasi_bulan,
     validasi_tanggal,
 )
 
@@ -37,7 +43,7 @@ class BasisTest(unittest.TestCase):
 
     @staticmethod
     def buat(nama="budi", jumlah=50000, jenis="piutang", tanggal="2026-12-01",
-             keterangan="", dibayar=0, lunas=False):
+             keterangan="", dibayar=0, lunas=False, jatuh_tempo=""):
         return {
             "tanggal": tanggal,
             "nama": nama,
@@ -46,6 +52,7 @@ class BasisTest(unittest.TestCase):
             "keterangan": keterangan,
             "dibayar": dibayar,
             "lunas": lunas,
+            "jatuh_tempo": jatuh_tempo,
         }
 
 
@@ -346,3 +353,220 @@ class TestRingkasanPerOrang(BasisTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestJatuhTempo(BasisTest):
+    def test_tambah_dengan_jatuh_tempo_valid(self):
+        c = tambah_catatan("budi", 50000, tanggal="2026-12-01",
+                           jatuh_tempo="2026-12-10", jalur=self.jalur)
+        self.assertEqual(c["jatuh_tempo"], "2026-12-10")
+        self.assertEqual(muat_catatan(self.jalur)[0]["jatuh_tempo"], "2026-12-10")
+
+    def test_tambah_tanpa_jatuh_tempo_disimpan_kosong(self):
+        c = tambah_catatan("budi", 50000, jalur=self.jalur)
+        self.assertEqual(c["jatuh_tempo"], "")
+
+    def test_jatuh_tempo_tidak_valid_ditolak(self):
+        for buruk in ("2026-13-40", "2026-02-30", "2026-12-2",
+                      "10-12-2026", "kemarin", "2026/12/10"):
+            with self.subTest(jatuh_tempo=buruk):
+                with self.assertRaises(ValueError):
+                    tambah_catatan("budi", 10000, jatuh_tempo=buruk,
+                                   jalur=self.jalur)
+        self.assertEqual(muat_catatan(self.jalur), [])  # tak ada yang tersimpan
+
+    def test_catatan_lama_tanpa_jatuh_tempo_tetap_terbaca(self):
+        # Catatan dari Day-1 tidak punya kunci "jatuh_tempo" sama sekali.
+        lama = self.buat("budi", 50000, "piutang", "2026-12-01")
+        del lama["jatuh_tempo"]
+        self.isi(lama)
+        hasil = daftar_catatan(jalur=self.jalur)
+        self.assertEqual(len(hasil), 1)
+        self.assertEqual(hasil[0]["nama"], "budi")
+        # Pengingat tidak error dan tidak memasukkan catatan tanpa tempo.
+        self.assertEqual(
+            jatuh_tempo_mendekat(hari_ini="2026-12-03", jalur=self.jalur), [])
+
+
+class TestIngatkan(BasisTest):
+    """Hari acuan tetap 2026-12-03, jendela bawaan 7 hari."""
+
+    def setUp(self):
+        super().setUp()
+        self.isi(
+            self.buat("lewat", 50000, "piutang", "2026-12-01",
+                      jatuh_tempo="2026-12-01"),   # selisih -2
+            self.buat("hari ini", 10000, "piutang", "2026-12-01",
+                      jatuh_tempo="2026-12-03"),   # selisih 0
+            self.buat("besok", 20000, "piutang", "2026-12-02",
+                      jatuh_tempo="2026-12-04"),   # selisih 1
+            self.buat("lima hari", 30000, "piutang", "2026-12-02",
+                      jatuh_tempo="2026-12-08"),   # selisih 5
+            self.buat("jauh", 40000, "piutang", "2026-12-02",
+                      jatuh_tempo="2026-12-20"),   # selisih 17, di luar jendela
+            self.buat("tanpa tempo", 60000, "piutang", "2026-12-02"),
+            self.buat("lunas", 70000, "piutang", "2026-11-01",
+                      dibayar=70000, lunas=True, jatuh_tempo="2026-11-01"),
+        )
+
+    def test_masuk_lewat_hari_ini_besok_dan_dalam_jendela(self):
+        hasil = jatuh_tempo_mendekat(hari_ini="2026-12-03", jalur=self.jalur)
+        self.assertEqual(
+            [(c["nama"], c["selisih_hari"]) for c in hasil],
+            [("lewat", -2), ("hari ini", 0), ("besok", 1), ("lima hari", 5)],
+        )
+
+    def test_lunas_tanpa_tempo_dan_luar_jendela_tidak_masuk(self):
+        hasil = jatuh_tempo_mendekat(hari_ini="2026-12-03", jalur=self.jalur)
+        nama = [c["nama"] for c in hasil]
+        self.assertNotIn("lunas", nama)
+        self.assertNotIn("tanpa tempo", nama)
+        self.assertNotIn("jauh", nama)
+
+    def test_dalam_n_kecil_menyaring(self):
+        hasil = jatuh_tempo_mendekat(dalam_hari=1, hari_ini="2026-12-03",
+                                     jalur=self.jalur)
+        self.assertEqual([c["nama"] for c in hasil],
+                         ["lewat", "hari ini", "besok"])
+
+    def test_dalam_nol_hanya_lewat_dan_hari_ini(self):
+        hasil = jatuh_tempo_mendekat(dalam_hari=0, hari_ini="2026-12-03",
+                                     jalur=self.jalur)
+        self.assertEqual([c["nama"] for c in hasil], ["lewat", "hari ini"])
+
+    def test_dalam_negatif_ditolak(self):
+        with self.assertRaises(ValueError):
+            jatuh_tempo_mendekat(dalam_hari=-1, hari_ini="2026-12-03",
+                                 jalur=self.jalur)
+
+    def test_tempo_rusak_dilewati_bukan_error(self):
+        rusak = self.buat("rusak", 90000, "piutang", "2026-12-01",
+                          jatuh_tempo="2026-13-40")
+        self.isi(*muat_catatan(self.jalur), rusak)
+        hasil = jatuh_tempo_mendekat(hari_ini="2026-12-03", jalur=self.jalur)
+        self.assertNotIn("rusak", [c["nama"] for c in hasil])
+
+    def test_terurut_jatuh_tempo(self):
+        hasil = jatuh_tempo_mendekat(dalam_hari=30, hari_ini="2026-12-03",
+                                     jalur=self.jalur)
+        tempo = [c["jatuh_tempo"] for c in hasil]
+        self.assertEqual(tempo, sorted(tempo))
+        self.assertIn("jauh", [c["nama"] for c in hasil])  # jendela besar
+
+
+class TestEksporCSV(BasisTest):
+    def setUp(self):
+        super().setUp()
+        tambah_catatan("Budi", 50000, tanggal="2026-12-01",
+                       keterangan="sembako", jatuh_tempo="2026-12-10",
+                       jalur=self.jalur)
+        bayar("budi", 20000, jalur=self.jalur)
+        tambah_catatan("Siti", 75000, tanggal="2026-12-02", jalur=self.jalur)
+        bayar("siti", 75000, jalur=self.jalur)  # lunas
+        tambah_catatan("Pemasok Beras", 200000, jenis="hutang",
+                       tanggal="2026-12-01", jalur=self.jalur)
+        self.csv = os.path.join(self.tmp.name, "keluar.csv")
+
+    def _baca_csv(self):
+        with open(self.csv, "r", encoding="utf-8", newline="") as f:
+            return list(csv.reader(f))
+
+    def test_isi_kolom_dan_jumlah_baris_cocok(self):
+        hasil = ekspor_csv(self.csv, self.jalur)
+        self.assertEqual(hasil["baris"], 3)
+        self.assertEqual(hasil["berkas"], self.csv)
+        baris = self._baca_csv()
+        self.assertEqual(baris[0], list(KOLOM_CSV))
+        self.assertEqual(len(baris), 4)  # header + 3 catatan
+        # Terurut tanggal lalu nama: budi (12-01), pemasok beras (12-01), siti.
+        self.assertEqual(
+            baris[1],
+            ["2026-12-01", "budi", "piutang", "50000", "20000", "30000",
+             "tidak", "2026-12-10", "sembako"])
+        self.assertEqual(
+            baris[2],
+            ["2026-12-01", "pemasok beras", "hutang", "200000", "0", "200000",
+             "tidak", "", ""])
+        self.assertEqual(
+            baris[3],
+            ["2026-12-02", "siti", "piutang", "75000", "75000", "0",
+             "ya", "", ""])
+
+    def test_data_kosong_hanya_header(self):
+        kosong = os.path.join(self.tmp.name, "kosong.csv")
+        hasil = ekspor_csv(kosong, os.path.join(self.tmp.name, "tak-ada.json"))
+        self.assertEqual(hasil["baris"], 0)
+        with open(kosong, "r", encoding="utf-8", newline="") as f:
+            self.assertEqual(list(csv.reader(f)), [list(KOLOM_CSV)])
+
+    def test_berkas_lama_ditimpa(self):
+        with open(self.csv, "w", encoding="utf-8") as f:
+            f.write("isi lama yang harus hilang\n")
+        ekspor_csv(self.csv, self.jalur)
+        self.assertEqual(self._baca_csv()[0], list(KOLOM_CSV))
+
+
+class TestLaporanBulanan(BasisTest):
+    def setUp(self):
+        super().setUp()
+        # Desember: Budi 50000 (bayar 20000), Siti 75000 (lunas),
+        # Pemasok hutang 200000, Rina 30000 (bayar 10000).
+        tambah_catatan("Budi", 50000, tanggal="2026-12-01", jalur=self.jalur)
+        bayar("budi", 20000, jalur=self.jalur)
+        tambah_catatan("Siti", 75000, tanggal="2026-12-02", jalur=self.jalur)
+        bayar("siti", 75000, jalur=self.jalur)
+        tambah_catatan("Pemasok Beras", 200000, jenis="hutang",
+                       tanggal="2026-12-01", jalur=self.jalur)
+        tambah_catatan("Rina", 30000, tanggal="2026-12-03", jalur=self.jalur)
+        bayar("rina", 10000, jalur=self.jalur)
+        # November: Andi 100000 — tidak masuk laporan Desember.
+        tambah_catatan("Andi", 100000, tanggal="2026-11-15", jalur=self.jalur)
+
+    def test_angka_bulan_cocok_hitungan_tangan(self):
+        lap = laporan_bulanan("2026-12", self.jalur)
+        self.assertEqual(lap["bulan"], "2026-12")
+        self.assertEqual(lap["jumlah_catatan"], 4)
+        # Piutang: 50000 + 75000 + 30000 = 155000; hutang: 200000.
+        self.assertEqual(lap["total_piutang"], 155000)
+        self.assertEqual(lap["total_hutang"], 200000)
+        # Dibayar: 20000 (Budi) + 75000 (Siti) + 10000 (Rina) = 105000.
+        self.assertEqual(lap["total_dibayar"], 105000)
+        self.assertEqual(lap["lunas"], 1)  # hanya Siti
+        self.assertEqual(
+            [(o["nama"], o["total_piutang"], o["total_hutang"],
+              o["dibayar"], o["lunas"]) for o in lap["per_orang"]],
+            [("budi", 50000, 0, 20000, 0),
+             ("pemasok beras", 0, 200000, 0, 0),
+             ("rina", 30000, 0, 10000, 0),
+             ("siti", 75000, 0, 75000, 1)],
+        )
+
+    def test_bulan_lain_hanya_catatan_bulan_itu(self):
+        lap = laporan_bulanan("2026-11", self.jalur)
+        self.assertEqual(lap["jumlah_catatan"], 1)
+        self.assertEqual(lap["total_piutang"], 100000)
+        self.assertEqual(lap["total_hutang"], 0)
+        self.assertEqual(lap["per_orang"][0]["nama"], "andi")
+
+    def test_bulan_kosong_angka_nol(self):
+        lap = laporan_bulanan("2027-01", self.jalur)
+        self.assertEqual(lap["jumlah_catatan"], 0)
+        self.assertEqual(lap["total_piutang"], 0)
+        self.assertEqual(lap["total_hutang"], 0)
+        self.assertEqual(lap["total_dibayar"], 0)
+        self.assertEqual(lap["lunas"], 0)
+        self.assertEqual(lap["per_orang"], [])
+
+    def test_bulan_tidak_valid_ditolak(self):
+        for buruk in ("2026-13", "2026-1", "2026-12-01", "desember",
+                      "2026/12", "12-2026"):
+            with self.subTest(bulan=buruk):
+                with self.assertRaises(ValueError):
+                    laporan_bulanan(buruk, self.jalur)
+
+    def test_validasi_bulan(self):
+        self.assertEqual(validasi_bulan("2026-12"), "2026-12")
+        self.assertEqual(validasi_bulan("2024-02"), "2024-02")
+        for buruk in ("2026-13", "2026-00", "2026-1", "2026-12-01", ""):
+            with self.subTest(bulan=buruk):
+                self.assertIsNone(validasi_bulan(buruk))
