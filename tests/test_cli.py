@@ -40,7 +40,7 @@ class TestVersionDanRingkasan(BasisCLITest):
     def test_version(self):
         r = self.jalan("--version")
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout.strip(), "bukuhutang 0.1.0")
+        self.assertEqual(r.stdout.strip(), "bukuhutang 0.2.0")
 
     def test_ringkasan_kosong_ramah(self):
         r = self.jalan()
