@@ -9,19 +9,27 @@ from datetime import date
 
 from bukuhutang.hutang import (
     KOLOM_CSV,
+    _terapkan_perubahan,
     bayar,
+    cadangkan,
+    cari_catatan,
+    daftar_cadangan,
     daftar_catatan,
+    direktori_cadangan,
     ekspor_csv,
     format_rupiah,
+    hapus_catatan,
     jatuh_tempo_mendekat,
     laporan_bulanan,
     muat_catatan,
     normalisasi_nama,
+    pulihkan,
     ringkasan,
     ringkasan_per_orang,
     simpan_catatan,
     sisa,
     tambah_catatan,
+    ubah_catatan,
     validasi_bulan,
     validasi_tanggal,
 )
@@ -570,3 +578,285 @@ class TestLaporanBulanan(BasisTest):
         for buruk in ("2026-13", "2026-00", "2026-1", "2026-12-01", ""):
             with self.subTest(bulan=buruk):
                 self.assertIsNone(validasi_bulan(buruk))
+
+
+class TestHapusCatatan(BasisTest):
+    def setUp(self):
+        super().setUp()
+        self.isi(
+            self.buat("budi", 50000, tanggal="2026-12-01"),
+            self.buat("budi", 30000, tanggal="2026-12-02"),
+            self.buat("siti", 75000, tanggal="2026-12-01"),
+        )
+
+    def test_hapus_cari_persis_dan_nama_dinormalisasi(self):
+        dihapus = hapus_catatan("  Budi ", tanggal="2026-12-01", jalur=self.jalur)
+        self.assertEqual(dihapus["nama"], "budi")
+        self.assertEqual(dihapus["jumlah"], 50000)
+        tersisa = muat_catatan(self.jalur)
+        self.assertEqual(len(tersisa), 2)
+        self.assertEqual(
+            sorted(c["jumlah"] for c in tersisa if c["nama"] == "budi"), [30000]
+        )
+
+    def test_hapus_tolak_tidak_ada(self):
+        with self.assertRaises(ValueError) as cm:
+            hapus_catatan("takada", jalur=self.jalur)
+        self.assertIn("Tidak ada catatan", str(cm.exception))
+        self.assertEqual(len(muat_catatan(self.jalur)), 3)  # data utuh
+
+    def test_hapus_tolak_ambigu_minta_persempit(self):
+        with self.assertRaises(ValueError) as cm:
+            hapus_catatan("budi", jalur=self.jalur)
+        self.assertIn("2 catatan", str(cm.exception))
+        self.assertIn("persempit", str(cm.exception))
+        self.assertEqual(len(muat_catatan(self.jalur)), 3)  # tidak ada yang terhapus
+
+    def test_hapus_ambigu_dipersempit_jenis(self):
+        self.isi(
+            self.buat("budi", 50000, jenis="piutang", tanggal="2026-12-01"),
+            self.buat("budi", 40000, jenis="hutang", tanggal="2026-12-01"),
+        )
+        dihapus = hapus_catatan("budi", jenis="hutang", jalur=self.jalur)
+        self.assertEqual(dihapus["jenis"], "hutang")
+        self.assertEqual(len(muat_catatan(self.jalur)), 1)
+
+    def test_hapus_tidak_mengubah_catatan_lain(self):
+        hapus_catatan("siti", jalur=self.jalur)
+        tersisa = muat_catatan(self.jalur)
+        self.assertEqual(len(tersisa), 2)
+        self.assertTrue(all(c["nama"] == "budi" for c in tersisa))
+
+
+class TestUbahCatatan(BasisTest):
+    def setUp(self):
+        super().setUp()
+        self.isi(
+            self.buat("budi", 50000, tanggal="2026-12-01",
+                      keterangan="sembako", dibayar=20000),
+            self.buat("budi", 30000, tanggal="2026-12-02"),
+            self.buat("siti", 75000, tanggal="2026-12-01"),
+        )
+
+    def test_ubah_jumlah(self):
+        baru = ubah_catatan("budi", tanggal="2026-12-01",
+                            perubahan={"jumlah": 60000}, jalur=self.jalur)
+        self.assertEqual(baru["jumlah"], 60000)
+        self.assertEqual(baru["dibayar"], 20000)
+        self.assertFalse(baru["lunas"])
+        self.assertEqual(muat_catatan(self.jalur)[0]["jumlah"], 60000)
+
+    def test_ubah_keterangan(self):
+        baru = ubah_catatan("budi", tanggal="2026-12-01",
+                            perubahan={"keterangan": "belanja sayur"},
+                            jalur=self.jalur)
+        self.assertEqual(baru["keterangan"], "belanja sayur")
+        self.assertEqual(baru["jumlah"], 50000)  # bidang lain utuh
+
+    def test_ubah_jatuh_tempo(self):
+        baru = ubah_catatan("budi", tanggal="2026-12-01",
+                            perubahan={"jatuh_tempo": "2026-12-10"},
+                            jalur=self.jalur)
+        self.assertEqual(baru["jatuh_tempo"], "2026-12-10")
+
+    def test_ubah_jatuh_tempo_dihapus_dengan_string_kosong(self):
+        self.isi(self.buat("budi", 50000, tanggal="2026-12-01",
+                           jatuh_tempo="2026-12-10"))
+        baru = ubah_catatan("budi", perubahan={"jatuh_tempo": ""},
+                            jalur=self.jalur)
+        self.assertEqual(baru["jatuh_tempo"], "")
+
+    def test_ubah_jenis(self):
+        baru = ubah_catatan("budi", tanggal="2026-12-01",
+                            perubahan={"jenis": "hutang"}, jalur=self.jalur)
+        self.assertEqual(baru["jenis"], "hutang")
+        self.assertEqual(baru["jumlah"], 50000)
+
+    def test_ubah_sekaligus_beberapa_bidang(self):
+        baru = ubah_catatan(
+            "budi", tanggal="2026-12-01",
+            perubahan={"jumlah": 55000, "keterangan": "sembako + sayur",
+                       "jatuh_tempo": "2026-12-08"},
+            jalur=self.jalur)
+        self.assertEqual(
+            (baru["jumlah"], baru["keterangan"], baru["jatuh_tempo"]),
+            (55000, "sembako + sayur", "2026-12-08"))
+
+    def test_ubah_jumlah_sama_dengan_dibayar_jadi_lunas(self):
+        baru = ubah_catatan("budi", tanggal="2026-12-01",
+                            perubahan={"jumlah": 20000}, jalur=self.jalur)
+        self.assertEqual(baru["jumlah"], 20000)
+        self.assertTrue(baru["lunas"])  # sisa 0 -> lunas dihitung ulang
+
+    def test_ubah_jumlah_lebih_kecil_dari_dibayar_ditolak(self):
+        with self.assertRaises(ValueError) as cm:
+            ubah_catatan("budi", tanggal="2026-12-01",
+                         perubahan={"jumlah": 10000}, jalur=self.jalur)
+        self.assertIn("lebih kecil dari yang sudah dibayar", str(cm.exception))
+        self.assertEqual(muat_catatan(self.jalur)[0]["jumlah"], 50000)
+
+    def test_ubah_jumlah_tidak_valid_ditolak(self):
+        for buruk in (0, -100, "60000", 12.5, True):
+            with self.subTest(jumlah=buruk):
+                with self.assertRaises(ValueError):
+                    ubah_catatan("budi", tanggal="2026-12-01",
+                                 perubahan={"jumlah": buruk}, jalur=self.jalur)
+
+    def test_ubah_tempo_tidak_valid_ditolak(self):
+        with self.assertRaises(ValueError):
+            ubah_catatan("budi", tanggal="2026-12-01",
+                         perubahan={"jatuh_tempo": "2026-13-40"},
+                         jalur=self.jalur)
+
+    def test_ubah_tolak_ambigu(self):
+        with self.assertRaises(ValueError) as cm:
+            ubah_catatan("budi", perubahan={"jumlah": 60000}, jalur=self.jalur)
+        self.assertIn("2 catatan", str(cm.exception))
+        self.assertIn("persempit", str(cm.exception))
+
+    def test_ubah_tolak_tidak_ada(self):
+        with self.assertRaises(ValueError) as cm:
+            ubah_catatan("takada", perubahan={"jumlah": 60000},
+                         jalur=self.jalur)
+        self.assertIn("Tidak ada catatan", str(cm.exception))
+
+    def test_ubah_tanpa_perubahan_ditolak(self):
+        with self.assertRaises(ValueError) as cm:
+            ubah_catatan("budi", tanggal="2026-12-01", perubahan={},
+                         jalur=self.jalur)
+        self.assertIn("Tidak ada perubahan", str(cm.exception))
+
+    def test_ubah_kunci_tidak_dikenal_ditolak(self):
+        with self.assertRaises(ValueError) as cm:
+            ubah_catatan("budi", tanggal="2026-12-01",
+                         perubahan={"tanggal": "2026-12-05"}, jalur=self.jalur)
+        self.assertIn("tidak dikenal", str(cm.exception))
+
+    def test_pratinjau_tidak_mengubah_catatan_asli(self):
+        lama = muat_catatan(self.jalur)[0]
+        baru = _terapkan_perubahan(lama, {"jumlah": 60000})
+        self.assertEqual(baru["jumlah"], 60000)
+        self.assertEqual(lama["jumlah"], 50000)  # aslinya utuh
+        self.assertEqual(muat_catatan(self.jalur)[0]["jumlah"], 50000)
+
+
+class TestCadangan(BasisTest):
+    def setUp(self):
+        super().setUp()
+        self.isi(
+            self.buat("budi", 50000, tanggal="2026-12-01"),
+            self.buat("siti", 75000, tanggal="2026-12-02"),
+        )
+        self.dir_cadangan = os.path.join(self.tmp.name, "cadangan")
+
+    def test_cadangkan_membuat_berkas_berstempel_waktu_dengan_isi_sama(self):
+        import re
+
+        hasil = cadangkan(jalur=self.jalur)
+        nama = os.path.basename(hasil["berkas"])
+        self.assertRegex(nama, r"^data-\d{8}-\d{6}\.json$")
+        self.assertEqual(hasil["jumlah"], 2)
+        self.assertTrue(os.path.isfile(hasil["berkas"]))
+        with open(hasil["berkas"], "r", encoding="utf-8") as f:
+            self.assertEqual(json.load(f), muat_catatan(self.jalur))
+
+    def test_cadangkan_tanpa_data_ditolak(self):
+        kosong = os.path.join(self.tmp.name, "belum-ada.json")
+        with self.assertRaises(ValueError) as cm:
+            cadangkan(jalur=kosong)
+        self.assertIn("Belum ada data", str(cm.exception))
+
+    def test_cadangkan_dua_kali_nama_tidak_bentrok(self):
+        pertama = cadangkan(jalur=self.jalur)
+        kedua = cadangkan(jalur=self.jalur)
+        self.assertNotEqual(pertama["berkas"], kedua["berkas"])
+        self.assertEqual(len(daftar_cadangan(jalur=self.jalur)), 2)
+
+    def test_daftar_cadangan_terbaru_dulu(self):
+        os.makedirs(self.dir_cadangan, exist_ok=True)
+        for nama in ("data-20261204-100000.json",
+                     "data-20261204-110000.json",
+                     "data-20261203-235959.json"):
+            with open(os.path.join(self.dir_cadangan, nama), "w",
+                      encoding="utf-8") as f:
+                json.dump([], f)
+        daftar = daftar_cadangan(jalur=self.jalur)
+        self.assertEqual(
+            [os.path.basename(b) for b in daftar],
+            ["data-20261204-110000.json",
+             "data-20261204-100000.json",
+             "data-20261203-235959.json"])
+
+    def test_daftar_cadangan_kosong_bila_belum_ada(self):
+        self.assertEqual(daftar_cadangan(jalur=self.jalur), [])
+        self.assertEqual(
+            direktori_cadangan(self.jalur),
+            os.path.join(self.tmp.name, "cadangan"))
+
+    def test_pulihkan_dari_terbaru(self):
+        cadangkan(jalur=self.jalur)  # v1: budi + siti
+        self.isi(self.buat("rina", 30000, tanggal="2026-12-03"))
+        hasil = pulihkan(jalur=self.jalur)
+        self.assertEqual(hasil["jumlah"], 2)
+        self.assertEqual(
+            sorted(c["nama"] for c in muat_catatan(self.jalur)),
+            ["budi", "siti"])
+
+    def test_pulihkan_data_aktif_ikut_dicadangkan_dulu(self):
+        cadangkan(jalur=self.jalur)  # v1
+        self.isi(self.buat("rina", 30000, tanggal="2026-12-03"))  # v2 aktif
+        hasil = pulihkan(jalur=self.jalur)
+        sebelumnya = hasil["cadangan_sebelumnya"]
+        self.assertIsNotNone(sebelumnya)
+        self.assertTrue(os.path.isfile(sebelumnya))
+        with open(sebelumnya, "r", encoding="utf-8") as f:
+            self.assertEqual([c["nama"] for c in json.load(f)], ["rina"])
+        self.assertEqual(len(daftar_cadangan(jalur=self.jalur)), 2)
+
+    def test_pulihkan_dari_berkas_tertentu_bukan_terbaru(self):
+        v1 = cadangkan(jalur=self.jalur)["berkas"]  # budi + siti
+        self.isi(self.buat("rina", 30000, tanggal="2026-12-03"))
+        cadangkan(jalur=self.jalur)  # v2: rina saja (terbaru)
+        hasil = pulihkan(berkas=v1, jalur=self.jalur)
+        self.assertEqual(hasil["jumlah"], 2)
+        self.assertEqual(
+            sorted(c["nama"] for c in muat_catatan(self.jalur)),
+            ["budi", "siti"])
+
+    def test_pulihkan_tanpa_data_aktif_tidak_butuh_cadangan_dulu(self):
+        cadangkan(jalur=self.jalur)
+        os.remove(self.jalur)
+        hasil = pulihkan(jalur=self.jalur)
+        self.assertIsNone(hasil["cadangan_sebelumnya"])
+        self.assertEqual(len(muat_catatan(self.jalur)), 2)
+
+    def test_pulihkan_berkas_rusak_ditolak_dan_data_utuh(self):
+        os.makedirs(self.dir_cadangan, exist_ok=True)
+        rusak = os.path.join(self.dir_cadangan, "data-20261204-120000.json")
+        with open(rusak, "w", encoding="utf-8") as f:
+            f.write("{ini bukan json")
+        with self.assertRaises(ValueError) as cm:
+            pulihkan(berkas=rusak, jalur=self.jalur)
+        self.assertIn("rusak", str(cm.exception))
+        self.assertEqual(len(muat_catatan(self.jalur)), 2)  # data utuh
+
+    def test_pulihkan_bukan_daftar_catatan_ditolak(self):
+        os.makedirs(self.dir_cadangan, exist_ok=True)
+        bukan_daftar = os.path.join(self.dir_cadangan,
+                                    "data-20261204-120000.json")
+        with open(bukan_daftar, "w", encoding="utf-8") as f:
+            json.dump({"nama": "budi"}, f)
+        with self.assertRaises(ValueError) as cm:
+            pulihkan(berkas=bukan_daftar, jalur=self.jalur)
+        self.assertIn("bukan daftar catatan", str(cm.exception))
+
+    def test_pulihkan_tanpa_cadangan_ditolak(self):
+        with self.assertRaises(ValueError) as cm:
+            pulihkan(jalur=self.jalur)
+        self.assertIn("Belum ada cadangan", str(cm.exception))
+
+    def test_pulihkan_berkas_tidak_ada_ditolak(self):
+        hilang = os.path.join(self.dir_cadangan, "data-20261204-120000.json")
+        with self.assertRaises(ValueError) as cm:
+            pulihkan(berkas=hilang, jalur=self.jalur)
+        self.assertIn("tidak ditemukan", str(cm.exception))

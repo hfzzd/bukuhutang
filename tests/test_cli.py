@@ -384,3 +384,229 @@ class TestLaporan(BasisCLITest):
                 self.assertEqual(r.returncode, 1)
                 self.assertIn("Maaf", r.stderr)
                 self.assertIn("YYYY-MM", r.stderr)
+
+
+class TestRingkasanPengingat(BasisCLITest):
+    def setUp(self):
+        super().setUp()
+        hari_ini = date.today()
+        self.tempo = lambda n: (hari_ini + timedelta(days=n)).isoformat()
+
+    def test_ringkasan_tampilkan_pengingat_bila_ada_tempo_dekat_atau_lewat(self):
+        self.jalan("catat", "Lewat", "50000", "--tanggal", "2026-12-01",
+                   "--jatuh-tempo", self.tempo(-2))
+        self.jalan("catat", "Dekat", "20000", "--tanggal", "2026-12-02",
+                   "--jatuh-tempo", self.tempo(2))
+        self.jalan("catat", "Jauh", "40000", "--tanggal", "2026-12-02",
+                   "--jatuh-tempo", self.tempo(20))
+        r = self.jalan()
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Catatan: 3 (3 belum lunas)", r.stdout)
+        self.assertIn("Pengingat jatuh tempo:", r.stdout)
+        self.assertIn("lewat", r.stdout)
+        self.assertIn("dekat", r.stdout)
+        self.assertIn("2 hari lagi", r.stdout)
+        self.assertNotIn("jauh", r.stdout)  # di luar jendela 7 hari
+
+    def test_ringkasan_tanpa_pengingat_bila_tidak_ada_tempo_dekat(self):
+        self.jalan("catat", "Jauh", "40000", "--tanggal", "2026-12-02",
+                   "--jatuh-tempo", self.tempo(20))
+        self.jalan("catat", "TanpaTempo", "60000", "--tanggal", "2026-12-02")
+        r = self.jalan()
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Catatan: 2 (2 belum lunas)", r.stdout)
+        self.assertNotIn("Pengingat jatuh tempo:", r.stdout)
+
+    def test_ringkasan_tanpa_pengingat_bila_semua_yang_bertempo_sudah_lunas(self):
+        self.jalan("catat", "Lewat", "50000", "--tanggal", "2026-12-01",
+                   "--jatuh-tempo", self.tempo(-2))
+        self.jalan("bayar", "Lewat", "50000")
+        r = self.jalan()
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Catatan: 1 (0 belum lunas)", r.stdout)
+        self.assertNotIn("Pengingat jatuh tempo:", r.stdout)
+
+
+class TestHapusCLI(BasisCLITest):
+    def setUp(self):
+        super().setUp()
+        self.jalan("catat", "Budi", "50000", "--tanggal", "2026-12-01",
+                   "--keterangan", "sembako")
+        self.jalan("catat", "Budi", "30000", "--tanggal", "2026-12-02")
+        self.jalan("catat", "Siti", "75000", "--tanggal", "2026-12-01")
+
+    def test_hapus_pratinjau_tanpa_ya_tidak_menghapus(self):
+        r = self.jalan("hapus", "Budi", "--tanggal", "2026-12-01")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Catatan yang akan dihapus:", r.stdout)
+        self.assertIn("Rp50.000", r.stdout)
+        self.assertIn("Jalankan lagi dengan --ya", r.stdout)
+        r = self.jalan("daftar", "--nama", "budi")
+        self.assertIn("Rp50.000", r.stdout)
+        self.assertIn("Rp30.000", r.stdout)  # keduanya masih ada
+
+    def test_hapus_dengan_ya_menghapus(self):
+        r = self.jalan("hapus", "Budi", "--tanggal", "2026-12-01", "--ya")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Dihapus:", r.stdout)
+        self.assertIn("Rp50.000", r.stdout)
+        r = self.jalan("daftar", "--nama", "budi")
+        self.assertNotIn("Rp50.000", r.stdout)
+        self.assertIn("Rp30.000", r.stdout)
+        self.assertIn("siti", self.jalan("daftar").stdout)  # yang lain utuh
+
+    def test_hapus_ambigu_ditolak_tanpa_menghapus(self):
+        r = self.jalan("hapus", "Budi")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("2 catatan", r.stderr)
+        self.assertIn("persempit", r.stderr)
+        r = self.jalan("daftar", "--nama", "budi")
+        self.assertIn("Rp50.000", r.stdout)
+        self.assertIn("Rp30.000", r.stdout)
+
+    def test_hapus_tidak_ada_ditolak_exit_1(self):
+        r = self.jalan("hapus", "TakAda")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Tidak ada catatan atas nama TakAda yang cocok.",
+                      r.stdout)
+
+    def test_hapus_tanggal_tidak_valid_ditolak_exit_1(self):
+        r = self.jalan("hapus", "Budi", "--tanggal", "2026-13-40")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Maaf", r.stderr)
+        self.assertIn("YYYY-MM-DD", r.stderr)
+
+
+class TestUbahCLI(BasisCLITest):
+    def setUp(self):
+        super().setUp()
+        self.jalan("catat", "Budi", "50000", "--tanggal", "2026-12-01",
+                   "--keterangan", "sembako")
+        self.jalan("bayar", "Budi", "20000")  # sudah dibayar Rp20.000
+        self.jalan("catat", "Budi", "30000", "--tanggal", "2026-12-02")
+        self.tempo5 = (date.today() + timedelta(days=5)).isoformat()
+
+    def test_ubah_pratinjau_tanpa_ya_tidak_mengubah(self):
+        r = self.jalan("ubah", "Budi", "--tanggal", "2026-12-01",
+                       "--jumlah", "60000")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Catatan lama:", r.stdout)
+        self.assertIn("Perubahan yang akan diterapkan:", r.stdout)
+        self.assertIn("jumlah: Rp50.000 → Rp60.000", r.stdout)
+        self.assertIn("Jalankan lagi dengan --ya", r.stdout)
+        r = self.jalan("daftar", "--nama", "budi")
+        self.assertIn("Rp50.000", r.stdout)
+        self.assertNotIn("Rp60.000", r.stdout)
+
+    def test_ubah_jumlah_dengan_ya(self):
+        r = self.jalan("ubah", "Budi", "--tanggal", "2026-12-01",
+                       "--jumlah", "60000", "--ya")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Berhasil diubah:", r.stdout)
+        self.assertIn("Sebelum:", r.stdout)
+        self.assertIn("Sesudah:", r.stdout)
+        self.assertIn("Rp60.000", r.stdout)
+        r = self.jalan("daftar", "--nama", "budi")
+        self.assertIn("Rp60.000", r.stdout)
+
+    def test_ubah_keterangan_dan_tempo_dengan_ya(self):
+        r = self.jalan("ubah", "Budi", "--tanggal", "2026-12-01",
+                       "--keterangan", "belanja sayur",
+                       "--jatuh-tempo", self.tempo5, "--ya")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("belanja sayur", r.stdout)
+        self.assertIn(self.tempo5, r.stdout)
+        r = self.jalan("daftar", "--nama", "budi")
+        self.assertIn("belanja sayur", r.stdout)
+        self.assertIn(f"jatuh tempo {self.tempo5}", r.stdout)
+
+    def test_ubah_jenis_dengan_ya(self):
+        r = self.jalan("ubah", "Budi", "--tanggal", "2026-12-01",
+                       "--jenis-baru", "hutang", "--ya")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Berhasil diubah:", r.stdout)
+        self.assertIn("Sesudah: 2026-12-01  Hutang", r.stdout)
+        r = self.jalan("daftar", "--jenis", "hutang")
+        self.assertIn("budi", r.stdout)
+
+    def test_ubah_jumlah_lebih_kecil_dari_dibayar_ditolak(self):
+        r = self.jalan("ubah", "Budi", "--tanggal", "2026-12-01",
+                       "--jumlah", "10000", "--ya")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Maaf", r.stderr)
+        self.assertIn("lebih kecil dari yang sudah dibayar", r.stderr)
+        r = self.jalan("daftar", "--nama", "budi")
+        self.assertIn("Rp50.000", r.stdout)  # tidak berubah
+
+    def test_ubah_ambigu_ditolak(self):
+        r = self.jalan("ubah", "Budi", "--jumlah", "60000")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("2 catatan", r.stderr)
+        self.assertIn("persempit", r.stderr)
+
+    def test_ubah_tanpa_perubahan_ditolak_exit_1(self):
+        r = self.jalan("ubah", "Budi", "--tanggal", "2026-12-01")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Maaf", r.stderr)
+        self.assertIn("tidak ada perubahan", r.stderr)
+
+
+class TestCadanganCLI(BasisCLITest):
+    def setUp(self):
+        super().setUp()
+        self.jalan("catat", "Budi", "50000", "--tanggal", "2026-12-01")
+        self.jalan("catat", "Siti", "75000", "--tanggal", "2026-12-02")
+        self.dir_cadangan = os.path.join(self.tmp.name, "cadangan")
+
+    def test_cadangkan_membuat_berkas(self):
+        r = self.jalan("cadangkan")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Berhasil! 2 catatan dicadangkan ke", r.stdout)
+        self.assertIn("data-", r.stdout)
+        berkas = [f for f in os.listdir(self.dir_cadangan)
+                  if f.startswith("data-") and f.endswith(".json")]
+        self.assertEqual(len(berkas), 1)
+
+    def test_cadangan_daftar_terbaru_dulu(self):
+        self.jalan("cadangkan")
+        r = self.jalan("cadangan")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Cadangan yang ada (1, terbaru dulu):", r.stdout)
+        self.assertIn("data-", r.stdout)
+
+    def test_cadangan_kosong_ramah_exit_0(self):
+        r = self.jalan("cadangan")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Belum ada cadangan.", r.stdout)
+
+    def test_pulihkan_dari_terbaru_dan_data_lama_dicadangkan(self):
+        self.jalan("cadangkan")  # v1: budi + siti
+        self.jalan("catat", "Rina", "30000", "--tanggal", "2026-12-03")
+        r = self.jalan("pulihkan")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("Berhasil! Data dipulihkan dari", r.stdout)
+        self.assertIn("(2 catatan)", r.stdout)
+        self.assertIn("Data sebelumnya sudah dicadangkan ke", r.stdout)
+        r = self.jalan("daftar")
+        self.assertNotIn("rina", r.stdout)
+        self.assertIn("budi", r.stdout)
+        r = self.jalan("cadangan")
+        self.assertIn("Cadangan yang ada (2, terbaru dulu):", r.stdout)
+
+    def test_pulihkan_tanpa_cadangan_ditolak_exit_1(self):
+        r = self.jalan("pulihkan")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Maaf", r.stderr)
+        self.assertIn("Belum ada cadangan", r.stderr)
+
+    def test_pulihkan_berkas_rusak_ditolak_exit_1(self):
+        os.makedirs(self.dir_cadangan, exist_ok=True)
+        rusak = os.path.join(self.dir_cadangan, "data-20261204-120000.json")
+        with open(rusak, "w", encoding="utf-8") as f:
+            f.write("{ini bukan json")
+        r = self.jalan("pulihkan", "--dari", rusak)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Maaf", r.stderr)
+        self.assertIn("rusak", r.stderr)
+        r = self.jalan("daftar")
+        self.assertIn("budi", r.stdout)  # data utuh
