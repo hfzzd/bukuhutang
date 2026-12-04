@@ -189,6 +189,23 @@ def _tampil_orang(args) -> int:
     return 0
 
 
+def _baris_pengingat(c) -> str:
+    """Satu baris pengingat jatuh tempo (dipakai `ingatkan` dan ringkasan)."""
+    jenis_kata = "Piutang" if c["jenis"] == "piutang" else "Hutang"
+    if c["selisih_hari"] < 0:
+        kapan = f"lewat {-c['selisih_hari']} hari"
+    elif c["selisih_hari"] == 0:
+        kapan = "hari ini"
+    elif c["selisih_hari"] == 1:
+        kapan = "besok"
+    else:
+        kapan = f"{c['selisih_hari']} hari lagi"
+    return (
+        f"  {c['nama']}: {jenis_kata.lower()} {format_rupiah(sisa(c))} — "
+        f"{kapan} (jatuh tempo {c['jatuh_tempo']})"
+    )
+
+
 def _tampil_ingatkan(args) -> int:
     try:
         daftar = jatuh_tempo_mendekat(dalam_hari=args.dalam)
@@ -203,25 +220,11 @@ def _tampil_ingatkan(args) -> int:
     if lewat:
         print("Sudah lewat jatuh tempo:")
         for c in lewat:
-            jenis_kata = "Piutang" if c["jenis"] == "piutang" else "Hutang"
-            print(
-                f"  {c['nama']}: {jenis_kata.lower()} {format_rupiah(sisa(c))} — "
-                f"lewat {-c['selisih_hari']} hari (jatuh tempo {c['jatuh_tempo']})"
-            )
+            print(_baris_pengingat(c))
     if dekat:
         print(f"Jatuh tempo dalam {args.dalam} hari ke depan:")
         for c in dekat:
-            jenis_kata = "Piutang" if c["jenis"] == "piutang" else "Hutang"
-            if c["selisih_hari"] == 0:
-                kapan = "hari ini"
-            elif c["selisih_hari"] == 1:
-                kapan = "besok"
-            else:
-                kapan = f"{c['selisih_hari']} hari lagi"
-            print(
-                f"  {c['nama']}: {jenis_kata.lower()} {format_rupiah(sisa(c))} — "
-                f"{kapan} (jatuh tempo {c['jatuh_tempo']})"
-            )
+            print(_baris_pengingat(c))
     return 0
 
 
@@ -283,6 +286,12 @@ def _tampil_ringkasan() -> int:
     print(f"Catatan: {r['jumlah_catatan']} ({r['belum_lunas']} belum lunas)")
     print(f"Piutang belum tertagih: {format_rupiah(r['total_piutang'])}")
     print(f"Hutang belum dibayar  : {format_rupiah(r['total_hutang'])}")
+    pengingat = jatuh_tempo_mendekat()
+    if pengingat:
+        print()
+        print("Pengingat jatuh tempo:")
+        for c in pengingat:
+            print(_baris_pengingat(c))
     return 0
 
 
