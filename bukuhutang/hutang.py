@@ -521,3 +521,91 @@ def ekspor_csv(jalur_csv: str | None = None, jalur: str | None = None) -> dict:
                 ]
             )
     return {"berkas": jalur_csv, "baris": len(catatan)}
+
+
+def direktori_cadangan(jalur: str | None = None) -> str:
+    """Direktori cadangan: <direktori data>/cadangan (ikut env
+    BUKUHUTANG_DATA bila jalur tidak diisi)."""
+    jalur = jalur or jalur_data()
+    return os.path.join(os.path.dirname(jalur), "cadangan")
+
+
+def cadangkan(jalur: str | None = None, ke: str | None = None) -> dict:
+    """Salin data.json ke <direktori cadangan>/data-YYYYMMDD-HHMMSS.json
+    (buat direktori bila perlu; bila nama sudah ada, tambah akhiran -2,
+    -3, ...). Raise ValueError bila belum ada data untuk dicadangkan.
+    Kembalikan {"berkas": jalur cadangan, "jumlah": jumlah catatan}."""
+    jalur = jalur or jalur_data()
+    if not os.path.isfile(jalur):
+        raise ValueError("Belum ada data untuk dicadangkan.")
+    tujuan_dir = ke or direktori_cadangan(jalur)
+    os.makedirs(tujuan_dir, exist_ok=True)
+    stempel = datetime.now().strftime("%Y%m%d-%H%M%S")
+    nama = f"data-{stempel}.json"
+    tujuan = os.path.join(tujuan_dir, nama)
+    akhiran = 2
+    while os.path.exists(tujuan):
+        tujuan = os.path.join(tujuan_dir, f"data-{stempel}-{akhiran}.json")
+        akhiran += 1
+    shutil.copyfile(jalur, tujuan)
+    return {"berkas": tujuan, "jumlah": len(muat_catatan(jalur))}
+
+
+def daftar_cadangan(jalur: str | None = None, ke: str | None = None) -> list:
+    """Daftar jalur berkas cadangan (data-*.json) terurut terbaru dulu
+    (nama berkas memuat stempel waktu, jadi urutan nama sudah kronologis).
+    Bila direktori belum ada, kembalikan daftar kosong."""
+    direktori = ke or direktori_cadangan(jalur)
+    if not os.path.isdir(direktori):
+        return []
+    nama = [
+        f
+        for f in os.listdir(direktori)
+        if f.startswith("data-") and f.endswith(".json")
+    ]
+    nama.sort(reverse=True)
+    return [os.path.join(direktori, f) for f in nama]
+
+
+def pulihkan(
+    berkas: str | None = None,
+    jalur: str | None = None,
+    ke: str | None = None,
+) -> dict:
+    """Pulihkan data dari satu berkas cadangan (bawaan: cadangan terbaru).
+
+    SEBELUM menimpa, data yang sedang aktif dicadangkan dulu — jadi
+    pulihkan tidak pernah menghilangkan data. Berkas cadangan rusak,
+    bukan JSON, atau bukan daftar catatan ditolak (ValueError).
+    Kembalikan {"berkas", "jumlah", "cadangan_sebelumnya"} — yang terakhir
+    None bila belum ada data aktif yang dicadangkan.
+    """
+    direktori = ke or direktori_cadangan(jalur)
+    if berkas is None:
+        daftar = daftar_cadangan(jalur, ke)
+        if not daftar:
+            raise ValueError("Belum ada cadangan untuk dipulihkan.")
+        berkas = daftar[0]
+    if not os.path.isfile(berkas):
+        raise ValueError(f"Berkas cadangan tidak ditemukan: {berkas}.")
+    try:
+        with open(berkas, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        raise ValueError(
+            f"Berkas cadangan rusak atau bukan JSON yang valid: {berkas}."
+        )
+    if not isinstance(data, list) or not all(
+        isinstance(c, dict) for c in data
+    ):
+        raise ValueError("Berkas cadangan bukan daftar catatan yang valid.")
+    jalur = jalur or jalur_data()
+    cadangan_sebelumnya = None
+    if os.path.isfile(jalur):
+        cadangan_sebelumnya = cadangkan(jalur=jalur, ke=direktori)["berkas"]
+    simpan_catatan(data, jalur)
+    return {
+        "berkas": berkas,
+        "jumlah": len(data),
+        "cadangan_sebelumnya": cadangan_sebelumnya,
+    }

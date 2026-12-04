@@ -13,6 +13,9 @@ Perintah:
     ingatkan [--dalam N]  pengingat jatuh tempo (bawaan: 7 hari ke depan)
     ekspor [--ke BERKAS]  ekspor semua catatan ke CSV (bawaan: bukuhutang.csv)
     laporan [YYYY-MM]     laporan bulanan (bawaan: bulan berjalan)
+    cadangkan [--ke DIREKTORI]  salin data ke berkas cadangan
+    pulihkan [--dari BERKAS]    pulihkan data dari cadangan (bawaan: terbaru)
+    cadangan                  daftar cadangan yang ada
     (tanpa perintah)  ringkasan: total piutang & hutang belum lunas
     --version          tampilkan versi
 
@@ -29,13 +32,16 @@ from . import __version__
 from .hutang import (
     _terapkan_perubahan,
     bayar,
+    cadangkan,
     cari_catatan,
+    daftar_cadangan,
     daftar_catatan,
     ekspor_csv,
     format_rupiah,
     hapus_catatan,
     jatuh_tempo_mendekat,
     laporan_bulanan,
+    pulihkan,
     ringkasan,
     ringkasan_per_orang,
     sisa,
@@ -155,6 +161,20 @@ def _buat_parser() -> argparse.ArgumentParser:
         nargs="?",
         help="Bulan YYYY-MM, mis. 2026-12 (bawaan: bulan berjalan).",
     )
+
+    p_cadangkan = sub.add_parser("cadangkan", help="Cadangkan data ke berkas cadangan.")
+    p_cadangkan.add_argument(
+        "--ke",
+        help="Direktori cadangan (bawaan: <direktori data>/cadangan).",
+    )
+
+    p_pulihkan = sub.add_parser("pulihkan", help="Pulihkan data dari cadangan.")
+    p_pulihkan.add_argument(
+        "--dari",
+        help="Berkas cadangan (bawaan: cadangan terbaru).",
+    )
+
+    p_cadangan = sub.add_parser("cadangan", help="Lihat daftar cadangan yang ada.")
     return parser
 
 
@@ -458,6 +478,53 @@ def _tampil_laporan(args) -> int:
     return 0
 
 
+def _tampil_cadangkan(args) -> int:
+    try:
+        hasil = cadangkan(ke=args.ke)
+    except ValueError as e:
+        print(f"Maaf, tidak bisa mencadangkan: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"Maaf, tidak bisa mencadangkan: {e}", file=sys.stderr)
+        return 1
+    print(
+        f"Berhasil! {hasil['jumlah']} catatan dicadangkan ke {hasil['berkas']}."
+    )
+    return 0
+
+
+def _tampil_pulihkan(args) -> int:
+    try:
+        hasil = pulihkan(berkas=args.dari)
+    except ValueError as e:
+        print(f"Maaf, tidak bisa memulihkan: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"Maaf, tidak bisa memulihkan: {e}", file=sys.stderr)
+        return 1
+    print(
+        f"Berhasil! Data dipulihkan dari {hasil['berkas']} "
+        f"({hasil['jumlah']} catatan)."
+    )
+    if hasil.get("cadangan_sebelumnya"):
+        print(
+            "Data sebelumnya sudah dicadangkan ke "
+            f"{hasil['cadangan_sebelumnya']}."
+        )
+    return 0
+
+
+def _tampil_cadangan(args) -> int:
+    daftar = daftar_cadangan()
+    if not daftar:
+        print("Belum ada cadangan.")
+        return 0
+    print(f"Cadangan yang ada ({len(daftar)}, terbaru dulu):")
+    for berkas in daftar:
+        print(f"  {berkas}")
+    return 0
+
+
 def _tampil_ringkasan() -> int:
     r = ringkasan()
     if r["jumlah_catatan"] == 0:
@@ -498,6 +565,12 @@ def jalankan(argv=None) -> int:
         return _tampil_ekspor(args)
     if args.perintah == "laporan":
         return _tampil_laporan(args)
+    if args.perintah == "cadangkan":
+        return _tampil_cadangkan(args)
+    if args.perintah == "pulihkan":
+        return _tampil_pulihkan(args)
+    if args.perintah == "cadangan":
+        return _tampil_cadangan(args)
     return _tampil_ringkasan()
 
 
