@@ -5,6 +5,7 @@ Perintah:
                       [--keterangan TEKS] [--jatuh-tempo YYYY-MM-DD]
     daftar [--nama NAMA] [--jenis hutang|piutang] [--belum-lunas]
     bayar NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
+    hapus NAMA [--jenis hutang|piutang] [--tanggal YYYY-MM-DD] [--ya]
     orang [--nama NAMA]  ringkasan per orang (tanpa nama: semua orang)
     ingatkan [--dalam N]  pengingat jatuh tempo (bawaan: 7 hari ke depan)
     ekspor [--ke BERKAS]  ekspor semua catatan ke CSV (bawaan: bukuhutang.csv)
@@ -24,9 +25,11 @@ import sys
 from . import __version__
 from .hutang import (
     bayar,
+    cari_catatan,
     daftar_catatan,
     ekspor_csv,
     format_rupiah,
+    hapus_catatan,
     jatuh_tempo_mendekat,
     laporan_bulanan,
     ringkasan,
@@ -72,6 +75,23 @@ def _buat_parser() -> argparse.ArgumentParser:
         help="piutang = orang itu membayar ke saya (bawaan); hutang = saya membayar ke orang itu.",
     )
     p_bayar.add_argument("--tanggal", help="Tanggal pembayaran YYYY-MM-DD (bawaan: hari ini).")
+
+    p_hapus = sub.add_parser("hapus", help="Hapus satu catatan hutang-piutang.")
+    p_hapus.add_argument("nama", help="Nama orang pada catatan yang dihapus.")
+    p_hapus.add_argument(
+        "--jenis",
+        choices=["hutang", "piutang"],
+        help="Persempit berdasarkan jenis (bila ada beberapa catatan atas nama itu).",
+    )
+    p_hapus.add_argument(
+        "--tanggal",
+        help="Tanggal catatan YYYY-MM-DD (untuk memilih bila ada beberapa).",
+    )
+    p_hapus.add_argument(
+        "--ya",
+        action="store_true",
+        help="Hapus tanpa konfirmasi ulang (tanpa --ya hanya menampilkan catatan yang akan dihapus).",
+    )
 
     p_orang = sub.add_parser("orang", help="Ringkasan hutang-piutang per orang.")
     p_orang.add_argument("--nama", help="Hanya orang ini (tanpa --nama: semua orang).")
@@ -127,6 +147,18 @@ def _tampil_catat(args) -> int:
     return 0
 
 
+def _baris_catatan(c) -> str:
+    """Satu baris catatan, seperti di `daftar` (dipakai juga hapus/ubah)."""
+    jenis_kata = "Piutang" if c["jenis"] == "piutang" else "Hutang"
+    status = "lunas" if c.get("lunas") else f"sisa {format_rupiah(sisa(c))}"
+    ket = f" — {c['keterangan']}" if c.get("keterangan") else ""
+    tempo = f" · jatuh tempo {c['jatuh_tempo']}" if c.get("jatuh_tempo") else ""
+    return (
+        f"{c['tanggal']}  {jenis_kata:<7} {format_rupiah(c['jumlah']):>12}  "
+        f"{c['nama']}  ({status}){tempo}{ket}"
+    )
+
+
 def _tampil_daftar(args) -> int:
     catatan = daftar_catatan(
         nama=args.nama, jenis=args.jenis, hanya_belum_lunas=args.belum_lunas
@@ -135,16 +167,7 @@ def _tampil_daftar(args) -> int:
         print("Belum ada catatan yang cocok.")
         return 0
     for c in catatan:
-        jenis_kata = "Piutang" if c["jenis"] == "piutang" else "Hutang"
-        status = "lunas" if c.get("lunas") else f"sisa {format_rupiah(sisa(c))}"
-        ket = f" — {c['keterangan']}" if c.get("keterangan") else ""
-        tempo = (
-            f" · jatuh tempo {c['jatuh_tempo']}" if c.get("jatuh_tempo") else ""
-        )
-        print(
-            f"{c['tanggal']}  {jenis_kata:<7} {format_rupiah(c['jumlah']):>12}  "
-            f"{c['nama']}  ({status}){tempo}{ket}"
-        )
+        print(_baris_catatan(c))
     return 0
 
 
@@ -170,6 +193,42 @@ def _tampil_bayar(args) -> int:
             f"Terima kasih, {jenis_kata.lower()} {hasil['nama']} sudah dibayar "
             f"{format_rupiah(hasil['dibayar'])}, sisa {format_rupiah(hasil['sisa'])}."
         )
+    return 0
+
+
+def _tampil_hapus(args) -> int:
+    from .hutang import validasi_tanggal
+
+    if args.tanggal and validasi_tanggal(args.tanggal) is None:
+        print("Maaf, tanggal harus format YYYY-MM-DD yang valid.", file=sys.stderr)
+        return 1
+    try:
+        cocok = cari_catatan(nama=args.nama, jenis=args.jenis, tanggal=args.tanggal)
+    except ValueError as e:
+        print(f"Maaf, tidak bisa menghapus: {e}", file=sys.stderr)
+        return 1
+    if not cocok:
+        print(f"Tidak ada catatan atas nama {args.nama} yang cocok.")
+        return 1
+    if len(cocok) > 1:
+        print(
+            f"Ada {len(cocok)} catatan atas nama {args.nama} yang cocok — "
+            "persempit dengan --tanggal atau --jenis.",
+            file=sys.stderr,
+        )
+        return 1
+    catatan = cocok[0]
+    if not args.ya:
+        print("Catatan yang akan dihapus:")
+        print(f"  {_baris_catatan(catatan)}")
+        print("Jalankan lagi dengan --ya untuk menghapus.")
+        return 0
+    try:
+        dihapus = hapus_catatan(nama=args.nama, jenis=args.jenis, tanggal=args.tanggal)
+    except ValueError as e:
+        print(f"Maaf, tidak bisa menghapus: {e}", file=sys.stderr)
+        return 1
+    print(f"Dihapus: {_baris_catatan(dihapus)}")
     return 0
 
 
@@ -305,6 +364,8 @@ def jalankan(argv=None) -> int:
         return _tampil_daftar(args)
     if args.perintah == "bayar":
         return _tampil_bayar(args)
+    if args.perintah == "hapus":
+        return _tampil_hapus(args)
     if args.perintah == "orang":
         return _tampil_orang(args)
     if args.perintah == "ingatkan":

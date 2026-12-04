@@ -206,6 +206,49 @@ def bayar(
     }
 
 
+def cari_catatan(
+    nama: str,
+    jenis: str | None = None,
+    tanggal: str | None = None,
+    jalur: str | None = None,
+) -> list:
+    """Cari catatan: nama cocok persis (setelah normalisasi), jenis dan
+    tanggal opsional untuk mempersempit. Terurut tanggal."""
+    nama = normalisasi_nama(nama)
+    hasil = [c for c in muat_catatan(jalur) if c.get("nama") == nama]
+    if jenis:
+        hasil = [c for c in hasil if c.get("jenis") == jenis]
+    if tanggal:
+        hasil = [c for c in hasil if c.get("tanggal") == tanggal]
+    hasil.sort(key=lambda c: (c.get("tanggal", ""),))
+    return hasil
+
+
+def hapus_catatan(
+    nama: str,
+    jenis: str | None = None,
+    tanggal: str | None = None,
+    jalur: str | None = None,
+) -> dict:
+    """Hapus SATU catatan yang cocok. Raise ValueError bila tidak ada yang
+    cocok, atau lebih dari satu (minta persempit dengan --tanggal/--jenis).
+    Kembalikan catatan yang dihapus."""
+    nama = normalisasi_nama(nama)
+    cocok = cari_catatan(nama, jenis=jenis, tanggal=tanggal, jalur=jalur)
+    if not cocok:
+        raise ValueError(f"Tidak ada catatan atas nama {nama} yang cocok.")
+    if len(cocok) > 1:
+        raise ValueError(
+            f"Ada {len(cocok)} catatan atas nama {nama} yang cocok — "
+            "persempit dengan --tanggal atau --jenis."
+        )
+    target = cocok[0]
+    semua = muat_catatan(jalur)
+    semua.remove(target)
+    simpan_catatan(semua, jalur)
+    return target
+
+
 def ringkasan(jalur: str | None = None) -> dict:
     """Ringkasan: total piutang & hutang yang belum lunas + jumlah catatan."""
     semua = muat_catatan(jalur)
