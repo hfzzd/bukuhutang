@@ -139,9 +139,80 @@ Laporan 2026-12:
     siti: piutang Rp75.000, hutang Rp0, dibayar Rp0, lunas 0
   (Total dibayar dihitung dari catatan bulan ini; riwayat bayar per tanggal belum disimpan.)
 
+# Day-3: ringkasan kini mengingatkan otomatis, hapus & ubah catatan, backup data
+# (Sesi di bawah ini dijalankan 4 Desember 2026, data terisolasi di /tmp/bh-day3)
+$ python3 -m bukuhutang catat "Budi" 50000 --tanggal 2026-12-01 --keterangan "belanja sembako" --jatuh-tempo 2026-12-03
+Tercatat: Piutang Rp50.000 atas nama budi (2026-12-01) (jatuh tempo 2026-12-03) — belanja sembako.
+
+$ python3 -m bukuhutang catat "Siti" 75000 --tanggal 2026-12-02 --jatuh-tempo 2026-12-06
+Tercatat: Piutang Rp75.000 atas nama siti (2026-12-02) (jatuh tempo 2026-12-06).
+
+$ python3 -m bukuhutang catat "Pemasok Beras" 200000 --jenis hutang --tanggal 2026-12-01
+Tercatat: Hutang Rp200.000 atas nama pemasok beras (2026-12-01).
+
+# Ringkasan menampilkan pengingat otomatis: Budi sudah lewat 1 hari,
+# Siti jatuh tempo 2 hari lagi (tanpa perlu menjalankan `ingatkan`)
+$ python3 -m bukuhutang
+Catatan: 3 (3 belum lunas)
+Piutang belum tertagih: Rp125.000
+Hutang belum dibayar  : Rp200.000
+
+Pengingat jatuh tempo:
+  budi: piutang Rp50.000 — lewat 1 hari (jatuh tempo 2026-12-03)
+  siti: piutang Rp75.000 — 2 hari lagi (jatuh tempo 2026-12-06)
+
+# Hapus: tanpa --ya hanya pratinjau, tidak ada yang terhapus
+$ python3 -m bukuhutang hapus "Siti"
+Catatan yang akan dihapus:
+  2026-12-02  Piutang     Rp75.000  siti  (sisa Rp75.000) · jatuh tempo 2026-12-06
+Jalankan lagi dengan --ya untuk menghapus.
+
+$ python3 -m bukuhutang hapus "Siti" --ya
+Dihapus: 2026-12-02  Piutang     Rp75.000  siti  (sisa Rp75.000) · jatuh tempo 2026-12-06
+
+# Ubah: pratinjau dulu, lalu simpan dengan --ya
+$ python3 -m bukuhutang ubah "Budi" --jumlah 60000 --keterangan "sembako + sayur"
+Catatan lama:
+  2026-12-01  Piutang     Rp50.000  budi  (sisa Rp50.000) · jatuh tempo 2026-12-03 — belanja sembako
+Perubahan yang akan diterapkan:
+  jumlah: Rp50.000 → Rp60.000
+  keterangan: "belanja sembako" → "sembako + sayur"
+Jalankan lagi dengan --ya untuk menyimpan perubahan.
+
+$ python3 -m bukuhutang ubah "Budi" --jumlah 60000 --keterangan "sembako + sayur" --ya
+Berhasil diubah:
+  Sebelum: 2026-12-01  Piutang     Rp50.000  budi  (sisa Rp50.000) · jatuh tempo 2026-12-03 — belanja sembako
+  Sesudah: 2026-12-01  Piutang     Rp60.000  budi  (sisa Rp60.000) · jatuh tempo 2026-12-03 — sembako + sayur
+
+# Backup: cadangkan data ke berkas berstempel waktu
+$ python3 -m bukuhutang cadangkan
+Berhasil! 2 catatan dicadangkan ke /tmp/bh-day3/cadangan/data-20261204-061635.json.
+
+$ python3 -m bukuhutang cadangan
+Cadangan yang ada (1, terbaru dulu):
+  /tmp/bh-day3/cadangan/data-20261204-061635.json
+
+# Catat satu lagi, lalu pulihkan — Rina hilang, data lama kembali,
+# dan data sebelum pulihkan ikut dicadangkan dulu (tidak ada yang hilang)
+$ python3 -m bukuhutang catat "Rina" 30000 --tanggal 2026-12-03
+Tercatat: Piutang Rp30.000 atas nama rina (2026-12-03).
+
+$ python3 -m bukuhutang pulihkan
+Berhasil! Data dipulihkan dari /tmp/bh-day3/cadangan/data-20261204-061635.json (2 catatan).
+Data sebelumnya sudah dicadangkan ke /tmp/bh-day3/cadangan/data-20261204-061645.json.
+
+$ python3 -m bukuhutang cadangan
+Cadangan yang ada (2, terbaru dulu):
+  /tmp/bh-day3/cadangan/data-20261204-061645.json
+  /tmp/bh-day3/cadangan/data-20261204-061635.json
+
+$ python3 -m bukuhutang daftar
+2026-12-01  Piutang     Rp60.000  budi  (sisa Rp60.000) · jatuh tempo 2026-12-03 — sembako + sayur
+2026-12-01  Hutang     Rp200.000  pemasok beras  (sisa Rp200.000)
+
 # Versi
 $ python3 -m bukuhutang --version
-bukuhutang 0.2.0
+bukuhutang 0.3.0
 ```
 
 ## Perintah
@@ -151,11 +222,16 @@ bukuhutang 0.2.0
 | `catat NAMA JUMLAH [--jenis hutang\|piutang] [--tanggal YYYY-MM-DD] [--keterangan TEKS] [--jatuh-tempo YYYY-MM-DD]` | Catat hutang/piutang baru (bawaan: piutang, tanggal hari ini); `--jatuh-tempo` opsional untuk pengingat |
 | `daftar [--nama NAMA] [--jenis hutang\|piutang] [--belum-lunas]` | Lihat daftar catatan (terurut tanggal); jatuh tempo tampil bila ada |
 | `bayar NAMA JUMLAH [--jenis hutang\|piutang] [--tanggal YYYY-MM-DD]` | Bayar cicilan; dibayar dari catatan tertua dulu (FIFO), lunas otomatis bila sisa habis |
+| `hapus NAMA [--jenis hutang\|piutang] [--tanggal YYYY-MM-DD] [--ya]` | Hapus satu catatan; tanpa `--ya` hanya pratinjau; bila ada beberapa yang cocok, persempit dengan `--tanggal`/`--jenis` |
+| `ubah NAMA [--jenis hutang\|piutang] [--tanggal YYYY-MM-DD] [--jumlah N] [--keterangan TEKS] [--jatuh-tempo YYYY-MM-DD] [--jenis-baru hutang\|piutang] [--ya]` | Ubah jumlah/keterangan/jatuh tempo/jenis satu catatan; tanpa `--ya` hanya pratinjau; jumlah baru tidak boleh lebih kecil dari yang sudah dibayar |
 | `orang [--nama NAMA]` | Ringkasan hutang-piutang per orang (tanpa nama: semua orang, terurut nama) |
 | `ingatkan [--dalam N]` | Pengingat jatuh tempo: yang sudah lewat + yang jatuh tempo ≤ N hari lagi (bawaan: 7); yang lunas, tanpa tempo, atau di luar jendela tidak muncul |
 | `ekspor [--ke BERKAS]` | Ekspor semua catatan ke CSV (bawaan: `bukuhutang.csv` di direktori kerja; berkas lama ditimpa) |
 | `laporan [YYYY-MM]` | Laporan bulanan: catatan baru, total piutang & hutang dicatat, total dibayar, jumlah lunas, per orang (bawaan: bulan berjalan) |
-| `(tanpa perintah)` | Ringkasan total piutang & hutang belum lunas |
+| `cadangkan [--ke DIREKTORI]` | Cadangkan data ke berkas berstempel waktu (`data-YYYYMMDD-HHMMSS.json`, bawaan: `<direktori data>/cadangan`) |
+| `pulihkan [--dari BERKAS]` | Pulihkan data dari cadangan (bawaan: cadangan terbaru); data yang aktif dicadangkan dulu sebelum ditimpa |
+| `cadangan` | Daftar cadangan yang ada (terbaru dulu) |
+| `(tanpa perintah)` | Ringkasan total piutang & hutang belum lunas, plus pengingat jatuh tempo otomatis bila ada |
 | `--version` | Tampilkan versi |
 
 Catatan:
@@ -164,13 +240,18 @@ Catatan:
 - `bayar` menolak jumlah yang melebihi total sisa, dan menolak bila tidak ada catatan yang belum lunas — dengan pesan yang ramah, bukan traceback.
 - Tanggal jatuh tempo harus format `YYYY-MM-DD` yang valid; catatan lama tanpa jatuh tempo tetap terbaca.
 - `laporan` menghitung "Sudah dibayar" dari kolom dibayar pada catatan bulan itu — data belum menyimpan riwayat bayar per tanggal, jadi tidak ada riwayat yang dikarang.
+- `hapus` dan `ubah` tidak pernah langsung mengubah data: tanpa `--ya` hanya menampilkan pratinjau. Bila ada lebih dari satu catatan yang cocok, keduanya menolak dan meminta dipersempit dengan `--tanggal` atau `--jenis`.
+- `ubah` menolak jumlah baru yang lebih kecil dari yang sudah dibayar, dan menghitung ulang status lunas dari sisa (jumlah baru sama dengan dibayar berarti lunas).
+- `pulihkan` selalu mencadangkan data yang sedang aktif dulu, jadi memulihkan tidak pernah menghilangkan data. Berkas cadangan yang rusak atau bukan daftar catatan ditolak.
 - Data tersimpan sebagai JSON di `~/.config/bukuhutang/data.json` (atau berkas yang ditunjuk variabel lingkungan `BUKUHUTANG_DATA`).
 
 ## Rencana
 
 - [x] Day-1: catat + daftar hutang/piutang, ringkasan, bayar cicilan + pelunasan, ringkasan per orang, unit test (57 test)
 - [x] Day-2: pengingat jatuh tempo + ekspor CSV + laporan bulanan (91 test)
-- [ ] Day-3 (ide): pengingat otomatis saat membuka ringkasan / hapus & ubah catatan / backup data
+- [x] Day-3: pengingat otomatis saat membuka ringkasan + hapus & ubah catatan + backup data (145 test)
+
+Rencana awal selesai — BukuHutang v0.3.0 sudah lengkap untuk kebutuhan warung sehari-hari.
 
 ## Menjalankan test
 
@@ -178,7 +259,7 @@ Catatan:
 python3 -m unittest discover -s tests
 ```
 
-91 test lolos (unit test lapisan data + test end-to-end CLI lewat subprocess, data test terisolasi di `/tmp`).
+145 test lolos (unit test lapisan data + test end-to-end CLI lewat subprocess, data test terisolasi di `/tmp`).
 
 ## Lisensi
 
