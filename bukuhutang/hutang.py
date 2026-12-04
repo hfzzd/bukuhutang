@@ -23,7 +23,8 @@ from __future__ import annotations
 import csv
 import json
 import os
-from datetime import date
+import shutil
+from datetime import date, datetime
 
 JENIS_VALID = ("hutang", "piutang")
 
@@ -247,6 +248,86 @@ def hapus_catatan(
     semua.remove(target)
     simpan_catatan(semua, jalur)
     return target
+
+
+def _terapkan_perubahan(catatan: dict, perubahan: dict) -> dict:
+    """Validasi lalu terapkan perubahan pada SALINAN catatan; kembalikan
+    salinan itu (catatan asli tidak diubah — dipakai ubah_catatan dan
+    pratinjau di CLI).
+
+    Kunci perubahan yang didukung: "jumlah" (int > 0, tidak boleh lebih
+    kecil dari yang sudah dibayar), "keterangan" (teks baru), "jatuh_tempo"
+    (YYYY-MM-DD baru, atau "" untuk menghapus), "jenis" (hutang/piutang).
+    Kunci lain ditolak (ValueError). Status lunas dihitung ulang dari
+    sisa: jumlah baru yang sama dengan dibayar berarti lunas.
+    """
+    kunci_valid = ("jumlah", "keterangan", "jatuh_tempo", "jenis")
+    for kunci in perubahan:
+        if kunci not in kunci_valid:
+            raise ValueError(
+                f"Perubahan tidak dikenal: {kunci} "
+                "(yang didukung: jumlah, keterangan, jatuh tempo, jenis)."
+            )
+    baru = dict(catatan)
+    if "jumlah" in perubahan:
+        jumlah = perubahan["jumlah"]
+        if not isinstance(jumlah, int) or isinstance(jumlah, bool) or jumlah <= 0:
+            raise ValueError("Jumlah baru harus bilangan bulat lebih dari 0.")
+        if jumlah < baru.get("dibayar", 0):
+            raise ValueError(
+                f"Jumlah baru {format_rupiah(jumlah)} lebih kecil dari yang "
+                f"sudah dibayar {format_rupiah(baru.get('dibayar', 0))}."
+            )
+        baru["jumlah"] = jumlah
+    if "keterangan" in perubahan:
+        baru["keterangan"] = str(perubahan["keterangan"]).strip()
+    if "jatuh_tempo" in perubahan:
+        tempo = perubahan["jatuh_tempo"]
+        if tempo:
+            if validasi_tanggal(tempo) is None:
+                raise ValueError(
+                    "Jatuh tempo baru harus format YYYY-MM-DD yang valid."
+                )
+            baru["jatuh_tempo"] = tempo
+        else:
+            baru["jatuh_tempo"] = ""
+    if "jenis" in perubahan:
+        jenis = perubahan["jenis"]
+        if jenis not in JENIS_VALID:
+            raise ValueError("Jenis baru harus 'hutang' atau 'piutang'.")
+        baru["jenis"] = jenis
+    baru["lunas"] = sisa(baru) == 0
+    return baru
+
+
+def ubah_catatan(
+    nama: str,
+    jenis: str | None = None,
+    tanggal: str | None = None,
+    perubahan: dict | None = None,
+    jalur: str | None = None,
+) -> dict:
+    """Ubah SATU catatan yang cocok (dicari via cari_catatan). Raise
+    ValueError bila tidak ada yang cocok, lebih dari satu, tidak ada
+    perubahan, atau perubahan tidak valid. Kembalikan catatan baru."""
+    perubahan = perubahan or {}
+    if not perubahan:
+        raise ValueError("Tidak ada perubahan yang diberikan.")
+    nama = normalisasi_nama(nama)
+    cocok = cari_catatan(nama, jenis=jenis, tanggal=tanggal, jalur=jalur)
+    if not cocok:
+        raise ValueError(f"Tidak ada catatan atas nama {nama} yang cocok.")
+    if len(cocok) > 1:
+        raise ValueError(
+            f"Ada {len(cocok)} catatan atas nama {nama} yang cocok — "
+            "persempit dengan --tanggal atau --jenis."
+        )
+    target = cocok[0]
+    baru = _terapkan_perubahan(target, perubahan)
+    semua = muat_catatan(jalur)
+    semua[semua.index(target)] = baru
+    simpan_catatan(semua, jalur)
+    return baru
 
 
 def ringkasan(jalur: str | None = None) -> dict:

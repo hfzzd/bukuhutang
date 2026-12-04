@@ -6,6 +6,9 @@ Perintah:
     daftar [--nama NAMA] [--jenis hutang|piutang] [--belum-lunas]
     bayar NAMA JUMLAH [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
     hapus NAMA [--jenis hutang|piutang] [--tanggal YYYY-MM-DD] [--ya]
+    ubah NAMA [--jenis hutang|piutang] [--tanggal YYYY-MM-DD]
+              [--jumlah N] [--keterangan TEKS] [--jatuh-tempo YYYY-MM-DD]
+              [--jenis-baru hutang|piutang] [--ya]
     orang [--nama NAMA]  ringkasan per orang (tanpa nama: semua orang)
     ingatkan [--dalam N]  pengingat jatuh tempo (bawaan: 7 hari ke depan)
     ekspor [--ke BERKAS]  ekspor semua catatan ke CSV (bawaan: bukuhutang.csv)
@@ -24,6 +27,7 @@ import sys
 
 from . import __version__
 from .hutang import (
+    _terapkan_perubahan,
     bayar,
     cari_catatan,
     daftar_catatan,
@@ -36,6 +40,8 @@ from .hutang import (
     ringkasan_per_orang,
     sisa,
     tambah_catatan,
+    ubah_catatan,
+    validasi_tanggal,
 )
 
 
@@ -91,6 +97,36 @@ def _buat_parser() -> argparse.ArgumentParser:
         "--ya",
         action="store_true",
         help="Hapus tanpa konfirmasi ulang (tanpa --ya hanya menampilkan catatan yang akan dihapus).",
+    )
+
+    p_ubah = sub.add_parser("ubah", help="Ubah satu catatan hutang-piutang.")
+    p_ubah.add_argument("nama", help="Nama orang pada catatan yang diubah.")
+    p_ubah.add_argument(
+        "--jenis",
+        choices=["hutang", "piutang"],
+        help="Persempit berdasarkan jenis (bila ada beberapa catatan atas nama itu).",
+    )
+    p_ubah.add_argument(
+        "--tanggal",
+        help="Tanggal catatan YYYY-MM-DD (untuk memilih bila ada beberapa).",
+    )
+    p_ubah.add_argument(
+        "--jumlah", type=int, help="Jumlah baru dalam rupiah (bilangan bulat > 0)."
+    )
+    p_ubah.add_argument("--keterangan", help="Keterangan baru.")
+    p_ubah.add_argument(
+        "--jatuh-tempo",
+        help='Jatuh tempo baru YYYY-MM-DD (kosongkan dengan "" untuk menghapus).',
+    )
+    p_ubah.add_argument(
+        "--jenis-baru",
+        choices=["hutang", "piutang"],
+        help="Jenis baru (hutang atau piutang).",
+    )
+    p_ubah.add_argument(
+        "--ya",
+        action="store_true",
+        help="Simpan perubahan (tanpa --ya hanya menampilkan perubahan yang akan diterapkan).",
     )
 
     p_orang = sub.add_parser("orang", help="Ringkasan hutang-piutang per orang.")
@@ -232,6 +268,92 @@ def _tampil_hapus(args) -> int:
     return 0
 
 
+def _uraian_perubahan(lama: dict, baru: dict) -> list:
+    """Daftar baris 'bidang: lama → baru' untuk pratinjau ubah."""
+    baris = []
+    if lama.get("jumlah") != baru.get("jumlah"):
+        baris.append(
+            f"jumlah: {format_rupiah(lama.get('jumlah', 0))} → "
+            f"{format_rupiah(baru.get('jumlah', 0))}"
+        )
+    if lama.get("keterangan", "") != baru.get("keterangan", ""):
+        lama_ket = f'"{lama.get("keterangan", "")}"' if lama.get("keterangan") else "(kosong)"
+        baru_ket = f'"{baru.get("keterangan", "")}"' if baru.get("keterangan") else "(kosong)"
+        baris.append(f"keterangan: {lama_ket} → {baru_ket}")
+    if lama.get("jatuh_tempo", "") != baru.get("jatuh_tempo", ""):
+        lama_tempo = lama.get("jatuh_tempo") or "(tidak ada)"
+        baru_tempo = baru.get("jatuh_tempo") or "(dihapus)"
+        baris.append(f"jatuh tempo: {lama_tempo} → {baru_tempo}")
+    if lama.get("jenis") != baru.get("jenis"):
+        baris.append(f"jenis: {lama.get('jenis')} → {baru.get('jenis')}")
+    if bool(lama.get("lunas")) != bool(baru.get("lunas")):
+        lama_status = "lunas" if lama.get("lunas") else "belum lunas"
+        baru_status = "lunas" if baru.get("lunas") else "belum lunas"
+        baris.append(f"status: {lama_status} → {baru_status}")
+    return baris
+
+
+def _tampil_ubah(args) -> int:
+    if args.tanggal and validasi_tanggal(args.tanggal) is None:
+        print("Maaf, tanggal harus format YYYY-MM-DD yang valid.", file=sys.stderr)
+        return 1
+    perubahan = {}
+    if args.jumlah is not None:
+        perubahan["jumlah"] = args.jumlah
+    if args.keterangan is not None:
+        perubahan["keterangan"] = args.keterangan
+    if args.jatuh_tempo is not None:
+        perubahan["jatuh_tempo"] = args.jatuh_tempo
+    if args.jenis_baru is not None:
+        perubahan["jenis"] = args.jenis_baru
+    if not perubahan:
+        print(
+            "Maaf, tidak ada perubahan: beri minimal satu dari --jumlah, "
+            "--keterangan, --jatuh-tempo, atau --jenis-baru.",
+            file=sys.stderr,
+        )
+        return 1
+    cocok = cari_catatan(nama=args.nama, jenis=args.jenis, tanggal=args.tanggal)
+    if not cocok:
+        print(f"Tidak ada catatan atas nama {args.nama} yang cocok.")
+        return 1
+    if len(cocok) > 1:
+        print(
+            f"Ada {len(cocok)} catatan atas nama {args.nama} yang cocok — "
+            "persempit dengan --tanggal atau --jenis.",
+            file=sys.stderr,
+        )
+        return 1
+    lama = cocok[0]
+    try:
+        baru = _terapkan_perubahan(lama, perubahan)
+    except ValueError as e:
+        print(f"Maaf, tidak bisa diubah: {e}", file=sys.stderr)
+        return 1
+    if not args.ya:
+        print("Catatan lama:")
+        print(f"  {_baris_catatan(lama)}")
+        print("Perubahan yang akan diterapkan:")
+        for baris in _uraian_perubahan(lama, baru):
+            print(f"  {baris}")
+        print("Jalankan lagi dengan --ya untuk menyimpan perubahan.")
+        return 0
+    try:
+        hasil = ubah_catatan(
+            nama=args.nama,
+            jenis=args.jenis,
+            tanggal=args.tanggal,
+            perubahan=perubahan,
+        )
+    except ValueError as e:
+        print(f"Maaf, tidak bisa diubah: {e}", file=sys.stderr)
+        return 1
+    print("Berhasil diubah:")
+    print(f"  Sebelum: {_baris_catatan(lama)}")
+    print(f"  Sesudah: {_baris_catatan(hasil)}")
+    return 0
+
+
 def _tampil_orang(args) -> int:
     orang = ringkasan_per_orang(nama=args.nama)
     if not orang:
@@ -366,6 +488,8 @@ def jalankan(argv=None) -> int:
         return _tampil_bayar(args)
     if args.perintah == "hapus":
         return _tampil_hapus(args)
+    if args.perintah == "ubah":
+        return _tampil_ubah(args)
     if args.perintah == "orang":
         return _tampil_orang(args)
     if args.perintah == "ingatkan":
